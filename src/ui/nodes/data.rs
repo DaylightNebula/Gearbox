@@ -745,6 +745,9 @@ pub struct Text {
     pub scroll: Vec2,
     /// A caret and selection to draw, for text being edited.
     pub cursor: Option<TextCursor>,
+    /// Numbers each line in a gutter left of the text, like a code editor. Wrapped lines are
+    /// numbered once, and the caret's line is drawn brighter.
+    pub line_numbers: bool,
 }
 
 impl Text {
@@ -762,6 +765,7 @@ impl Text {
             clip: false,
             scroll: Vec2::ZERO,
             cursor: None,
+            line_numbers: false,
         }
     }
 
@@ -779,6 +783,15 @@ impl Text {
     pub fn with_wrap(mut self) -> Self { self.wrap = true; self }
 
     pub fn with_clip(mut self) -> Self { self.clip = true; self }
+
+    pub fn with_line_numbers(mut self) -> Self { self.line_numbers = true; self }
+
+    /// Width of the line number gutter, 0 without `line_numbers`.
+    pub fn gutter_width(&self) -> f32 {
+        if !self.line_numbers { return 0.0 }
+        let digits = (self.content.matches('\n').count() + 1).to_string().len().max(2);
+        self.font.measure_text(&"0".repeat(digits), self.font_size).x + self.font_size
+    }
 }
 
 /// A run of a `Text`'s bytes drawn differently from the rest, like a highlighted keyword or an

@@ -200,13 +200,14 @@ in a single fullscreen pass over the scene, laid out like CSS flexbox with
   highlighting, underlining (solid or wavy) or giving a hover to a run of the text. A
   `TextInput` on the node makes it a single line or `multiline()` field with a caret,
   selection, word and line movement, undo and clipboard shortcuts, drawing through that same
-  `Text`, so its spans follow edits. Hovered spans send `TextHover` events.
+  `Text`, so its spans follow edits; `numbered_lines()` adds an editor-style line number
+  gutter. Hovered spans send `TextHover` events.
 
 ```rust
 let code = UiBundle::new(Node::new().size(px(400.0), px(200.0)).padding(Rect::single(px(6.0))))
     .text(Text::new(font.clone(), "let x = y;", Vec4::ONE, 16.0))
     .spans([TextSpan::new(0..3).color(srgb(0x569CD6)), TextSpan::new(8..9).wavy(srgb(0xF14C4C)).hover("unknown `y`")])
-    .with(TextInput::new("let x = y;").multiline())
+    .with(TextInput::new("let x = y;").multiline().numbered_lines())
     .interactive();
 ```
 - **Immediate mode widgets:** with `WidgetPlugin`, describe windows every frame through the

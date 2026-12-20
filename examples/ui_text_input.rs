@@ -62,7 +62,7 @@ fn setup(world: World, fonts: Res<Fonts>) {
     let line = |text: &str| Text::new(font.clone(), text, ink, 16.0).with_align(Align::Start, Align::Center);
 
     let search = field(line(""), TextInput::default().hint("Search…"), 320.0, 30.0);
-    let code = field(Text::new(font.clone(), CODE, ink, 16.0), TextInput::new(CODE).multiline(), 520.0, 200.0)
+    let code = field(Text::new(font.clone(), CODE, ink, 16.0), TextInput::new(CODE).multiline().numbered_lines(), 520.0, 200.0)
         .spans(highlight(CODE))
         .named("code");
     let notes = field(Text::new(font.clone(), NOTES, ink, 16.0).with_wrap(), TextInput::new(NOTES).multiline(), 520.0, 70.0);

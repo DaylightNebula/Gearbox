@@ -204,7 +204,8 @@ pub(crate) fn layout_tree<T: LayoutTree>(
                 let measured = context.map_or(Vec2::ZERO, |text| {
                     // a known width is the whole node's, available space is already inside it
                     let wrap = text.wrap.then(|| known.width.map(|width| width - text.inset).or(available.width.into_option())).flatten();
-                    text.font.layout(&text.content, text.font_size, wrap.map(|width| width.max(0.0))).size()
+                    let wrap = wrap.map(|width| (width - text.gutter).max(0.0));
+                    text.font.layout(&text.content, text.font_size, wrap).size() + Vec2::new(text.gutter, 0.0)
                 });
                 taffy::Size { width: known.width.unwrap_or(measured.x), height: known.height.unwrap_or(measured.y) }
             })
@@ -258,6 +259,8 @@ struct TextMeasure {
     wrap: bool,
     /// Padding and border across the node, in pixels.
     inset: f32,
+    /// Width of the line number gutter beside the text.
+    gutter: f32,
 }
 
 /// The taffy tree mirroring the nodes being laid out.
@@ -292,7 +295,7 @@ impl Layout {
             let room = |val: Val| val.eval(&self.display_size).unwrap_or(0.0);
             let (padding, border) = (node.style().padding(), node.style().border());
             let inset = room(*padding.left()) + room(*padding.right()) + room(*border.left()) + room(*border.right());
-            let measure = TextMeasure { font: text.font.clone(), content: text.content.clone(), font_size: text.font_size, wrap: text.wrap, inset };
+            let measure = TextMeasure { font: text.font.clone(), content: text.content.clone(), font_size: text.font_size, wrap: text.wrap, inset, gutter: text.gutter_width() };
             self.tree.new_leaf_with_context(style, measure)
         } else {
             self.tree.new_with_children(style, &children.iter().map(Built::outer).collect::<Vec<_>>())
@@ -714,14 +717,45 @@ fn flat(min: Vec2, size: Vec2, color: Vec4, shape: SDFShape) -> SDFElement {
 
 fn rectangle() -> SDFShape { SDFShape::Rectangle(SDFRectangle::default()) }
 
+/// Pushes the numbers of `text`'s lines in `rows` of `layout`, right aligned to `right.x`, with
+/// row 0 at `right.y`. Only the first row of each wrapped line is numbered, and line `caret_line`
+/// (counted from 0) is drawn in the text's color, the rest dimmer.
+fn number_lines(text: &Text, layout: &TextLayout, right: Vec2, caret_line: Option<usize>, rows: std::ops::RangeInclusive<usize>, children: &mut Vec<SDFElement>) {
+    let line_height = layout.line_height;
+    let bytes = text.content.as_bytes();
+    let mut line = 0;
+    for (row, laid) in layout.lines.iter().enumerate().take(rows.end() + 1) {
+        // a row starts a line unless wrapping broke it off the one before
+        let starts = row == 0 || laid.range.start == 0 || bytes.get(laid.range.start - 1) == Some(&b'\n');
+        if row > 0 && starts { line += 1; }
+        if !starts || row < *rows.start() { continue }
+        let color = if caret_line == Some(line) { text.color } else { text.color * Vec4::new(1.0, 1.0, 1.0, 0.45) };
+        let top = right.y + row as f32 * line_height;
+        let mut x = right.x;
+        let digits: Vec<SDFElement> = (line + 1).to_string().chars().rev().filter_map(|ch| {
+            let advance = text.font.advance(ch, text.font_size)?;
+            x -= advance;
+            let shape = text.font.glyph(ch, text.font_size)?;
+            Some(flat(Vec2::new(x, top), Vec2::new(advance, line_height), color, shape))
+        }).collect();
+        if digits.is_empty() { continue }
+        let mut element = flat(Vec2::new(x, top), Vec2::new(right.x - x, line_height), color, SDFShape::Empty);
+        element.children = digits;
+        children.push(element);
+    }
+}
+
 /// `text` laid out in the box at `top_left` sized `dimensions`, `insets` (top, bottom, left,
 /// right) in from its edges: span backgrounds and the selection, then the lines of glyphs, then
 /// underlines and the caret. Lines outside the window, outside `clip`, or outside the content
 /// box of clipped text, are left out.
 fn build_text_element(text: &Text, insets: [f32; 4], top_left: Vec2, dimensions: Vec2, display_size: [f32; 2], clip: ClipRect) -> (Option<SDFElement>, TextPlacement) {
     let [top, bottom, left, right] = insets;
-    let content_min = top_left + Vec2::new(left, top);
-    let content_size = (dimensions - Vec2::new(left + right, top + bottom)).max(Vec2::ZERO);
+    // line numbers take the left of the content box, and the text the rest
+    let gutter = text.gutter_width();
+    let gutter_min = top_left + Vec2::new(left, top);
+    let content_min = gutter_min + Vec2::new(gutter, 0.0);
+    let content_size = (dimensions - Vec2::new(left + right + gutter, top + bottom)).max(Vec2::ZERO);
     let mut layout = text.font.layout(&text.content, text.font_size, text.wrap.then_some(content_size.x));
     layout.align(text.horizontal_align, content_size.x);
     let size = layout.size();
@@ -789,6 +823,10 @@ fn build_text_element(text: &Text, insets: [f32; 4], top_left: Vec2, dimensions:
         element.children = glyphs;
         children.push(element);
     }
+    if text.line_numbers {
+        let caret_line = text.cursor.as_ref().map(|cursor| text.content[..cursor.caret.min(len)].matches('\n').count());
+        number_lines(text, &layout, Vec2::new(gutter_min.x + gutter - text.font_size * 0.75, origin.y), caret_line, first..=last, &mut children);
+    }
 
     for span in &text.spans {
         let Some(underline) = span.underline else { continue };
@@ -814,7 +852,8 @@ fn build_text_element(text: &Text, insets: [f32; 4], top_left: Vec2, dimensions:
     let placement = TextPlacement { layout: Arc::new(layout), origin, view_min, view_max, clip };
     if children.is_empty() { return (None, placement) }
     let (min, max) = if text.clip {
-        (view_min, view_max)
+        // the gutter shows beside the view
+        (view_min.min(Vec2::new(gutter_min.x, view_min.y)), view_max)
     } else {
         children.iter().fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(min, max), child| {
             (min.min(child.center - child.dimensions * 0.5), max.max(child.center + child.dimensions * 0.5))
@@ -976,6 +1015,26 @@ mod tests {
         let elements = layout(&[row]);
         let expected = font.measure_text("Hello", 20.0) + Vec2::splat(8.0);
         assert!((bounds(&elements[0].children[0]).1 - expected).abs().max_element() < 0.01);
+    }
+
+    #[test]
+    fn line_numbers_take_a_gutter_and_skip_wrapped_rows() {
+        let font = Arc::new(SDFFont::new(include_bytes!("../../../examples/LiberationSans-Regular.ttf")).unwrap());
+        let content = "one two three four five six\nseven";
+        let text = Text::new(font.clone(), content, Vec4::ONE, 20.0).with_wrap().with_clip().with_line_numbers();
+        let gutter = text.gutter_width();
+        assert!(gutter > 0.0);
+        let (element, placement) = build_text_element(&text, [0.0; 4], Vec2::ZERO, Vec2::new(gutter + 120.0, 200.0), SCREEN, ClipRect::new(Vec2::ZERO, Vec2::from(SCREEN)));
+        // the text starts past the gutter
+        assert_eq!(placement.origin.x, gutter);
+        assert!(placement.layout.lines.len() > 2, "the first line should wrap");
+        // numbered rows sit left of the gutter's edge: one per line, not per wrapped row
+        let numbers: Vec<_> = element.unwrap().children.into_iter().filter(|child| child.center.x < gutter).collect();
+        assert_eq!(numbers.len(), 2);
+        assert_eq!(numbers[0].children.len(), 1);
+        let row_of = |child: &SDFElement| ((child.center.y - placement.layout.line_height * 0.5) / placement.layout.line_height).round() as usize;
+        assert_eq!(row_of(&numbers[0]), 0);
+        assert_eq!(row_of(&numbers[1]), placement.layout.lines.len() - 1);
     }
 
     #[test]

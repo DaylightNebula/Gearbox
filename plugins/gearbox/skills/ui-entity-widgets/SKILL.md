@@ -99,7 +99,7 @@ event.
 | `Checkbox { checked, disabled }` | flips on click | `ValueChange<bool>` |
 | `Slider { value, min, max, step, scale, disabled }` | follows the pointer while dragged; `Slider::new(min, max, v)`, `Slider::log(..)`, `.step(1.0)`; `fraction()` gives 0..1 | `ValueChange<f64>` |
 | `RadioGroup { selected }` + `RadioButton { index }` | a button selects its index in the nearest group above it | `ValueChange<usize>` (entity = group) |
-| `TextInput { text, hint, replace_on_focus, disabled, multiline, editor, scroll, .. }` | click to focus and place the caret, type, Enter (Command/Control+Enter if `multiline`) or click elsewhere hands it back; draws through the node's `Text`, see Text inputs below | `ValueChange<String>` while typing, `Submit { entity, text }` |
+| `TextInput { text, hint, replace_on_focus, disabled, multiline, numbered_lines, editor, scroll, .. }` | click to focus and place the caret, type, Enter (Command/Control+Enter if `multiline`) or click elsewhere hands it back; draws through the node's `Text`, see Text inputs below | `ValueChange<String>` while typing, `Submit { entity, text }` |
 | `Collapsible { open }` | clicking its first child (needs an `Interaction`) shows or hides its second | `ValueChange<bool>` |
 | `ContextMenu { disabled }` | a right click on it, or on a node below it without its own, opens the `Menu` among its children at the pointer; add it with `UiBundle::context_menu(menu)` | none |
 | `Menu { open }` | a `PositionType::Fixed` node shown while `open`; a `MenuItem` with a `Menu` child opens it beside itself while hovered; Escape, choosing an item or pressing elsewhere closes them all | none |
@@ -205,7 +205,9 @@ fn rehighlight(world: World, changed: Event<ValueChange<String>>) {
 - **State:** `editor` (a `TextEditor`) holds the caret, `selection()` and undo history; set
   `editor.caret`/`anchor` to move it. `scroll` is in logical pixels.
 - **Looks:** `caret_color`, `selection_color` and `hint_color` default to the text's color
-  (the selection and hint fainter).
+  (the selection and hint fainter). `numbered_lines()` numbers the lines in a gutter on the
+  left, like a code editor: wrapped lines are numbered once, and the caret's line is brighter.
+  Turning on `line_numbers` in the bundle's `Text` does the same.
 - **Spans follow edits:** typing inside a span grows it, typing at its ends doesn't, and
   deleting shrinks it. Set them again on `ValueChange` to recolor.
 - **Hovers:** a span's `hover` shows in the themed tooltip window (with `WidgetPlugin`) and

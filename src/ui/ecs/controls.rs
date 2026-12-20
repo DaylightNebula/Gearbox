@@ -118,6 +118,9 @@ pub struct TextInput {
     pub disabled: bool,
     /// Enter types newlines and Tab tabs, and the wheel scrolls it.
     pub multiline: bool,
+    /// Numbers its lines in a gutter on the left, like a code editor. Line numbers turned on in
+    /// the node's `Text` show either way.
+    pub numbered_lines: bool,
     /// The caret, selection and undo history.
     pub editor: TextEditor,
     /// How far the text is scrolled, in logical pixels.
@@ -133,6 +136,8 @@ pub struct TextInput {
     follow: bool,
     /// The node's text color while the hint's color replaces it.
     text_color: Option<Vec4>,
+    /// `numbered_lines` turned on the `Text`'s line numbers, so turning it off hides them.
+    numbering: bool,
 }
 
 impl TextInput {
@@ -146,6 +151,9 @@ impl TextInput {
     pub fn replace_on_focus(mut self) -> Self { self.replace_on_focus = true; self }
 
     pub fn multiline(mut self) -> Self { self.multiline = true; self }
+
+    /// Numbers its lines in a gutter on the left, like a code editor.
+    pub fn numbered_lines(mut self) -> Self { self.numbered_lines = true; self }
 
     /// The text being edited: the draft while one is open, otherwise `text`.
     pub fn editing(&self) -> &str { self.draft.as_deref().unwrap_or(&self.text) }
@@ -390,6 +398,11 @@ pub(crate) fn show_text_inputs(
 
         field.blink += delta.0;
         text.clip = true;
+        // line numbers the bundle's `Text` turned on itself stay on
+        if field.numbered_lines != field.numbering {
+            field.numbering = field.numbered_lines;
+            text.line_numbers = field.numbered_lines;
+        }
         text.cursor = focused.then(|| TextCursor {
             caret: if placeholder { 0 } else { field.editor.caret },
             selection: field.editor.selection().filter(|_| !placeholder),
@@ -741,6 +754,21 @@ mod tests {
         assert_eq!((shown.content.as_str(), shown.color), ("abc", Vec4::ONE));
         let cursor = shown.cursor.unwrap();
         assert_eq!((cursor.caret, cursor.selection, cursor.show_caret), (3, Some(0..3), true));
+    }
+
+    #[test]
+    fn line_numbers_come_from_the_input_or_the_text() {
+        use crate::ui::Text;
+        let world = World::default();
+        let numbers = |world: &World, id| world.handle(id).get::<&Node>().unwrap().unwrap().style().text().as_ref().unwrap().line_numbers;
+        let from_text = node(&world, UiBundle::new(Node::new().text(Text::new(font(), "", Vec4::ONE, 20.0).with_line_numbers())).with(TextInput::new("a").multiline()));
+        let from_input = node(&world, UiBundle::new(Node::new().text(Text::new(font(), "", Vec4::ONE, 20.0))).with(TextInput::new("a").multiline().numbered_lines()));
+        run(&world, show_text_inputs);
+        assert!(numbers(&world, from_text) && numbers(&world, from_input));
+
+        world.handle(from_input).get::<&mut TextInput>().unwrap().unwrap().numbered_lines = false;
+        run(&world, show_text_inputs);
+        assert!(numbers(&world, from_text) && !numbers(&world, from_input));
     }
 
     #[test]

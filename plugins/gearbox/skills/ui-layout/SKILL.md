@@ -94,7 +94,7 @@ Set with `Style`'s setters (`set_width(..)`, which return `&mut Style`) on a `UI
 - **Text:** `set_text(Some(Text::new(font, content, color, font_size)))`, then
   `.with_align(horizontal, vertical)` (both `Start` by default), `.with_wrap()` to wrap words
   at the content box's width, and `.with_clip()` to hide what falls outside the content box
-  (`scroll` moves clipped text). Newlines start new lines. A text node with no children is as
+  (`scroll` moves clipped text), and `.with_line_numbers()` to number lines in a gutter. Newlines start new lines. A text node with no children is as
   big as its text plus padding.
   - **Spans:** `.with_span(TextSpan::new(range))` or `with_spans(..)` draw byte ranges of the
     text differently: `.color(..)`, `.background(..)`, `.underline(..)`, `.wavy(..)` (a
