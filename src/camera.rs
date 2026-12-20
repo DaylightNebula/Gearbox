@@ -3,7 +3,7 @@ use std::{any::TypeId, collections::hash_map::Entry};
 use ahash::AHashMap;
 use anarchy::{Component, Reflect};
 use getset::{Getters, MutGetters, Setters};
-use magician_vgpu::{BindableObject, Buffer, MutableBuffer, StaticTexture, VirtualGpu, WritableBuffer, glam::{Mat4, UVec2, Vec3}, rust};
+use magician_vgpu::{BindableObject, Buffer, MutableBuffer, StaticTexture, VirtualGpu, WritableBuffer, glam::{Mat4, UVec2}, rust};
 use wgpu::BufferUsages;
 
 use crate::Transform;
@@ -154,11 +154,8 @@ impl Camera {
             0.785398,
             vgpu.config().width as f32 / vgpu.config().height as f32,
             0.1, 10000.0
-        ) * Mat4::look_at_rh(
-            transform.translation.into(),
-            Vec3::new(0.0, 0.0, 0.0).into(),
-            Vec3::new(0.0, 1.0, 0.0).into()
-        );
+        // view is the inverse of the camera's world transform, so it faces along its local -Z
+        ) * Mat4::from_rotation_translation(transform.rotation, transform.translation).inverse();
 
         // build new camera shader info object
         let camera = shaders::common::Camera {
