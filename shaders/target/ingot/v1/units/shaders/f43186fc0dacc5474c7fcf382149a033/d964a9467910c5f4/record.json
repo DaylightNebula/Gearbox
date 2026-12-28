@@ -1,0 +1,12 @@
+{
+  "key": "f43186fc0dacc5474c7fcf382149a033d09284c2a2df2f02ed52ca67b5a0191b",
+  "slot": "e637a6bd864bd0764365145fde84e6a25a5d25d7993ab6e8152b48cf7173d3f8",
+  "id": "8281f9cc478e1d5d76d0b5b08728c37e37ff2c12365aa5d645f5e9da9a890cf2",
+  "observed": {
+    "env": {},
+    "files": {
+      "build.rs": "2ca3634d5b104a3c7a56f3b78fac28aea7726e2fb1140a48b04644543081b968"
+    }
+  },
+  "portable": true
+}
