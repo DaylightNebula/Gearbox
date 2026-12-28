@@ -1,7 +1,7 @@
-use anarchy::{Event, Query, Res, ResMut, Resource, SystemPin, World, after, and, before, pin};
+use anarchy::{Event, Query, Res, ResMut, Resource, SystemPin, World, pin};
 use crate::{
-    App, AtlasTexturesPlugin, AtlasTextureVault, BindableAssetVault, BindlessArrayTextureVault,
-    BindlessTexturesPlugin, Frame, Graphics, Plugin, WindowDimensions, WindowEvent,
+    AtlasTexturesPlugin, AtlasTextureVault, BindableAssetVault, BindlessArrayTextureVault,
+    BindlessTexturesPlugin, Frame, Graphics, WindowDimensions, WindowEvent, plugin, system,
 };
 use getset::Getters;
 use magician_vgpu::{
@@ -38,27 +38,17 @@ pub struct UIInputTracker {
 }
 
 /// ECS plugin that registers GPU resources and a render pass for 2D SDF UI.
+#[plugin(
+    plugins(BindlessTexturesPlugin, AtlasTexturesPlugin),
+    resources(
+        UIInputTracker::default(),
+        UiInput::default(),
+        UiFocus::default(),
+        EntityUiElements::default(),
+        UiClipboard::default()
+    )
+)]
 pub struct UIPlugin;
-impl Plugin for UIPlugin {
-    fn build(self, app: App) -> App {
-        app.add_plugin(BindlessTexturesPlugin)
-            .add_plugin(AtlasTexturesPlugin)
-            .add_resource(UIInputTracker::default())
-            .add_resource(UiInput::default())
-            .add_resource(UiFocus::default())
-            .add_resource(EntityUiElements::default())
-            .add_resource(UiClipboard::default())
-            .on_render_startup_with(init_resources, pin(SystemPin::Start))
-            .on_render_startup_with(init_clipboard, pin(SystemPin::Start))
-            .on_render_update_with(read_ui_input, pin(SystemPin::Start))
-            .on_render_update_with(pick_ui, and(pin(SystemPin::Start), after(read_ui_input)))
-            .on_render_update_with(hover_text_spans, and(pin(SystemPin::Start), after(pick_ui)))
-            .on_render_update_with(scroll_nodes, and(pin(SystemPin::Start), after(pick_ui)))
-            // drawn over the main pass, which runs in the `Normal` pin
-            .on_render_update_with(layout_entity_ui, and(pin(SystemPin::End), before(ui_render_pass)))
-            .on_render_update_with(ui_render_pass, pin(SystemPin::End))
-    }
-}
 
 /// GPU buffers, bind group, and pipeline used by the UI render pass.
 ///
@@ -91,6 +81,7 @@ impl std::fmt::Debug for UIRenderResources {
 }
 
 /// Connects `UiClipboard` to the OS clipboard once there's a window.
+#[system(UIPlugin, RenderStartup, pin(SystemPin::Start))]
 fn init_clipboard(mut clipboard: ResMut<UiClipboard>, graphics: Res<Graphics>) {
     use winit::raw_window_handle::HasDisplayHandle;
     let display = graphics.window().and_then(|window| window.display_handle().ok()).map(|handle| handle.as_raw());
@@ -98,6 +89,7 @@ fn init_clipboard(mut clipboard: ResMut<UiClipboard>, graphics: Res<Graphics>) {
 }
 
 /// Allocates UI GPU buffers, bind group, and pipeline on render startup.
+#[system(UIPlugin, RenderStartup, pin(SystemPin::Start))]
 fn init_resources(
     world: World,
     graphics: Res<Graphics>,
@@ -437,6 +429,8 @@ fn shape_buffers_src(storage: bool, capacities: [u32; 6]) -> String {
 }
 
 /// Flattens the UI tree, uploads it, and draws a fullscreen SDF pass over the frame.
+// drawn over the main pass, which runs in the `Normal` pin
+#[system(UIPlugin, Render, pin(SystemPin::End))]
 pub(crate) fn ui_render_pass(
     world: World,
     mut input_tracker: ResMut<UIInputTracker>,

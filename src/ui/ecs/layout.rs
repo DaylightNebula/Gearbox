@@ -1,11 +1,11 @@
 //! Lays entity nodes out and hands them to the render pass.
 
 use ahash::AHashMap;
-use anarchy::{EntityID, Query, Res, ResMut, Resource, World};
-use crate::WindowDimensions;
+use anarchy::{EntityID, Query, Res, ResMut, Resource, SystemPin, World, before, pin};
+use crate::{WindowDimensions, system};
 use magician_vgpu::glam::Vec2;
 
-use crate::ui::{Background, ComputedNode, Node, SDFElement, Style, TextPlacement, UiInput, nodes::render::{LayoutTree, layout_tree}};
+use crate::ui::{Background, ComputedNode, Node, SDFElement, Style, TextPlacement, UIPlugin, UiInput, nodes::render::{LayoutTree, layout_tree}, ui_render_pass};
 
 /// The entity nodes laid out last, drawn under `UINodeSDFRoot` trees.
 #[derive(Default, Resource)]
@@ -52,6 +52,7 @@ fn snapshot(world: &World, styles: &mut AHashMap<EntityID, Style>, scale: f32) -
 }
 
 /// Lays every entity node out over the window, writing where each went to its `ComputedNode`.
+#[system(UIPlugin, Render, pin(SystemPin::End), before(ui_render_pass))]
 pub(crate) fn layout_entity_ui(
     world: World,
     input: Res<UiInput>,

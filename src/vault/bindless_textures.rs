@@ -6,7 +6,7 @@ use std::{hash::{Hash, Hasher}, marker::PhantomData, sync::{Arc, atomic::{Atomic
 use ahash::AHasher;
 use anarchy::{Res, Resource, SystemPin, World, pin};
 use anyhow::bail;
-use crate::{App, Graphics, Plugin, run_async};
+use crate::{Graphics, plugin, run_async, system};
 use getset::Getters;
 use derive_more::{Deref, DerefMut};
 use image::{GenericImageView, ImageBuffer, Rgba};
@@ -17,14 +17,8 @@ use crate::{Asset, AssetContent, AssetVault, BindableAssetVault, Handle, HandleI
 
 /// Plugin that adds the [`BindlessArrayTextureVault`] asset vault resource to the
 /// app as well as the needed upkeep systems.
+#[plugin(resources(BindlessArrayTextureVault::default()))]
 pub struct BindlessTexturesPlugin;
-impl Plugin for BindlessTexturesPlugin {
-    fn build(self, app: App) -> App {
-        app.add_resource(BindlessArrayTextureVault::default())
-            .on_render_startup_with(setup_blank_texture, pin(SystemPin::Start))
-            .on_render_update_with(update_bindless_textures, pin(SystemPin::Start))
-    }
-}
 
 /// A single texture uploaded into a [`BindlessArrayTextureVault`]'s bindless array.
 #[derive(Getters)]
@@ -260,6 +254,7 @@ impl BindlessArrayTextureVault {
 }
 
 /// Loads the 1x1 white texture returned by `empty_texture`.
+#[system(BindlessTexturesPlugin, RenderStartup, pin(SystemPin::Start))]
 pub fn setup_blank_texture(
     world: World,
     graphics: Res<Graphics>,
@@ -278,6 +273,7 @@ pub fn setup_blank_texture(
     }
 }
 
+#[system(BindlessTexturesPlugin, Render, pin(SystemPin::Start))]
 pub fn update_bindless_textures(
     graphics: Res<Graphics>,
     vault: Res<BindlessArrayTextureVault>

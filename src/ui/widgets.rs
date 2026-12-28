@@ -5,16 +5,16 @@
 use std::{ops::RangeInclusive, sync::Arc};
 
 use ahash::AHashMap;
-use anarchy::{EntityBuilder, EntityID, Res, ResMut, Resource, SystemPin, World, after, and, before, pin};
-use crate::{App, Plugin, RenderDeltaTime};
+use anarchy::{EntityBuilder, EntityID, Res, ResMut, Resource, SystemPin, World, after, before, pin};
+use crate::{App, RenderDeltaTime, plugin, system};
 use magician_vgpu::glam::{Vec2, Vec4};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::ui::{
     Align, AlignItems, Anchor, Background, ClipRect, EditContext, Overflow, Scrollbar, Scrolled, input::SCROLL_PER_NOTCH, JustifyContent, KeyOutcome, PositionType, Rect, RectCorners, SDFFont, Text,
     TextCursor, TextEditor, UiClipboard, UiInput, UiTheme, UiWidgetsPlugin, UINode, UINodeSDFRoot, Val, caret_shows,
-    clamp_scroll, field_shows, follow_caret, layout_entity_ui, pick_ui, read_ui_input, show_text_inputs,
-    themed::{SUBMENU_ARROW, restyle_themed, tooltip_window}, ui_render_pass,
+    clamp_scroll, field_shows, follow_caret, pick_ui, read_ui_input,
+    themed::{SUBMENU_ARROW, tooltip_window}, ui_render_pass,
 };
 
 
@@ -180,6 +180,7 @@ pub enum Tone {
 }
 
 /// Adds the `Widget` resource, drawing its widgets in `font`. Needs the `UIPlugin` to draw them.
+#[plugin(plugins(UiWidgetsPlugin), resources(Widget::default()), build(add_theme))]
 pub struct WidgetPlugin {
     font: Arc<SDFFont>,
     bold: Option<Arc<SDFFont>>,
@@ -195,20 +196,9 @@ impl WidgetPlugin {
     pub fn with_theme(mut self, theme: Theme) -> Self { self.theme = theme; self }
 }
 
-impl Plugin for WidgetPlugin {
-    fn build(self, app: App) -> App {
-        // immediate mode windows are described in the `Normal` pin, between these. Their hit
-        // testing runs before entity picking, as they're drawn over entity nodes
-        app.add_resource(UiTheme { theme: self.theme, font: Some(self.font), bold: self.bold })
-            .add_resource(Widget::default())
-            .on_render_startup(setup_widgets)
-            .on_render_update_with(widgets_begin, and(pin(SystemPin::Start), and(after(read_ui_input), before(pick_ui))))
-            .on_render_update_with(widgets_end, and(pin(SystemPin::End), before(ui_render_pass)))
-            // entity widgets: behavior in `Start`, looks in `End`
-            .add_plugin(UiWidgetsPlugin)
-            .on_render_startup(spawn_tooltip)
-            .on_render_update_with(restyle_themed, and(pin(SystemPin::End), and(before(layout_entity_ui), before(show_text_inputs))))
-    }
+/// Adds the theme and fonts the plugin was given.
+fn add_theme(plugin: WidgetPlugin, app: App) -> App {
+    app.add_resource(UiTheme { theme: plugin.theme, font: Some(plugin.font), bold: plugin.bold })
 }
 
 /// Where a window goes once its size is known.
@@ -1431,15 +1421,20 @@ impl Area {
     fn size(&self) -> Vec2 { self.max - self.min }
 }
 
+#[system(WidgetPlugin, RenderStartup)]
 fn setup_widgets(world: World, mut widget: ResMut<Widget>, clipboard: Res<UiClipboard>) {
     widget.clipboard = clipboard.clone();
     widget.root = Some(world.spawn(EntityBuilder::new().push(UINodeSDFRoot::default())));
 }
 
 /// Spawns the window themed widgets show their `Tooltip`s in.
+#[system(WidgetPlugin, RenderStartup)]
 fn spawn_tooltip(world: World) { world.spawn(tooltip_window().into_entity_builder()); }
 
 /// Takes this frame's input and theme, and hit tests the pointer against last frame's layout.
+// before entity picking, as windows are drawn over entity nodes. Windows are described in the
+// `Normal` pin, between this and `widgets_end`
+#[system(WidgetPlugin, Render, pin(SystemPin::Start), after(read_ui_input), before(pick_ui))]
 fn widgets_begin(mut widget: ResMut<Widget>, mut input: ResMut<UiInput>, theme: Res<UiTheme>, delta: Res<RenderDeltaTime>) {
     let widget = &mut *widget;
     widget.modifiers = input.modifiers;
@@ -1495,6 +1490,7 @@ fn widgets_begin(mut widget: ResMut<Widget>, mut input: ResMut<UiInput>, theme: 
 
 /// Hands this frame's windows to iso_ui, which lays them out and draws them, and keeps theme
 /// changes made through `Widget`.
+#[system(WidgetPlugin, Render, pin(SystemPin::End), before(ui_render_pass))]
 fn widgets_end(world: World, mut widget: ResMut<Widget>, mut theme: ResMut<UiTheme>) {
     if let Some(hint) = widget.tooltip.take() {
         let pos = widget.cursor + Vec2::splat(widget.px(16.0));

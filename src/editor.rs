@@ -5,19 +5,13 @@ use anarchy::{ComponentID, EntityID, Res, ResMut, Resource, TypeInfo, TypeKind, 
 use egui::{Color32, RichText, Ui};
 use magician_vgpu::glam::{EulerRot, Quat};
 
-use crate::{App, EguiCtx, EguiPlugin, Plugin};
+use crate::{EguiCtx, EguiPlugin, plugin, system};
 
 /// Plugin that draws an entity list and a component inspector with egui each frame.
 /// Components show up once they derive [`Reflect`](anarchy::Reflect) (non-generic types
 /// are registered automatically). Added by [`App::new`] when the `editor` feature is on.
+#[plugin(plugins(EguiPlugin), resources(EditorState::default()))]
 pub struct EditorPlugin;
-impl Plugin for EditorPlugin {
-    fn build(self, app: App) -> App {
-        app.add_plugin(EguiPlugin)
-            .add_resource(EditorState::default())
-            .on_render_update(draw_editor)
-    }
-}
 
 /// The editor's UI state.
 #[derive(Debug, Default, Resource)]
@@ -28,6 +22,7 @@ pub struct EditorState {
     pub error: Option<String>
 }
 
+#[system(EditorPlugin, Render)]
 fn draw_editor(
     world: World,
     egui: Res<EguiCtx>,

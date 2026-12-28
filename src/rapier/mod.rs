@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use anarchy::{Query, Res, ResMut, SystemPin, pin};
-use crate::{App, Plugin, Transform, UpdateDeltaTime};
+use crate::{Transform, UpdateDeltaTime, plugin, system};
 use log::warn;
 use crate::glam::EulerRot;
 use mutual::CowData;
@@ -24,14 +24,8 @@ pub use rapier3d as rapier3d;
 /// resources and registers `update_engine_side` to run every tick, keeping rapier
 /// rigidbodies, colliders, and character controllers in sync with `PhysicsObject`
 /// and `PhysicsCharacter` components.
+#[plugin(resources(PhysicsEngine::new(), PhysicsQueries::default()))]
 pub struct PhysicsPlugin;
-impl Plugin for PhysicsPlugin {
-    fn build(self, app: App) -> App {
-        app.add_resource(PhysicsEngine::new())
-            .add_resource(PhysicsQueries::default())
-            .on_update_with(update_engine_side, pin(SystemPin::End))
-    }
-}
 
 /// Per-tick system that drives the physics engine: creates or refreshes rapier
 /// rigidbodies/colliders and character controllers for entities with a
@@ -39,6 +33,7 @@ impl Plugin for PhysicsPlugin {
 /// kinematic characters, writes rapier's resulting transform back onto the ECS
 /// `Transform`, removes bodies for entities that no longer exist, executes any
 /// pending `PhysicsQueries`, and steps the `PhysicsEngine`.
+#[system(PhysicsPlugin, Update, pin(SystemPin::End))]
 fn update_engine_side(
     mut character_objects: Query<(&'static mut Transform, &'static PhysicsObject, &'static mut PhysicsCharacter)>,
     mut objects: Query<(&'static mut Transform, &'static PhysicsObject)>,
@@ -217,9 +212,8 @@ fn update_engine_side(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anarchy::{EntityID, SingleThreadedExecutor, SystemGraph, SystemInstruction, World};
+    use anarchy::{EntityBuilder, EntityID, SingleThreadedExecutor, SystemGraph, SystemInstruction, World};
     use crate::glam::{Quat, Vec3};
-    use crate::spawn;
 
     /// A world with the physics resources and a fixed update delta time of `dt`.
     fn world(dt: f32) -> World {
@@ -238,10 +232,10 @@ mod tests {
     }
 
     fn ball(world: &World) -> EntityID {
-        spawn(world, vec![
-            Box::new(Transform::new(Vec3::new(0.0, 10.0, 0.0), Quat::IDENTITY, Vec3::ONE)),
-            Box::new(PhysicsObject::movable(Collider::Sphere { radius: 0.5 }, 1.0)),
-        ])
+        let builder = EntityBuilder::new()
+            .push(Transform::new(Vec3::new(0.0, 10.0, 0.0), Quat::IDENTITY, Vec3::ONE))
+            .push(PhysicsObject::movable(Collider::Sphere { radius: 0.5 }, 1.0));
+        world.spawn(builder)
     }
 
     fn height(world: &World, id: EntityID) -> f32 {
@@ -249,11 +243,11 @@ mod tests {
     }
 
     fn character(world: &World, collider: Collider) -> EntityID {
-        spawn(world, vec![
-            Box::new(Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)),
-            Box::new(PhysicsObject::movable(collider, 1.0)),
-            Box::new(PhysicsCharacter::new()),
-        ])
+        let builder = EntityBuilder::new()
+            .push(Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE))
+            .push(PhysicsObject::movable(collider, 1.0))
+            .push(PhysicsCharacter::new());
+        world.spawn(builder)
     }
 
     #[test]

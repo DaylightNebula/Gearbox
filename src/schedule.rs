@@ -10,7 +10,7 @@ use derive_more::{Deref, DerefMut};
 use mutual::CowData;
 use web_time::Instant;
 
-use crate::{App, Camera, Graphics, MainPassPassthrough, MaterialPipelineStorage, MaterialRef, MeshRef, Plugin};
+use crate::{App, Camera, Graphics, MainPassPassthrough, MaterialPipelineStorage, MaterialRef, MeshRef, plugin};
 
 /// Resource holding how many times per second the update graph runs, 0 runs it as fast as
 /// possible. Set with [`App::with_update_rate`](crate::App::with_update_rate), and may be changed
@@ -92,14 +92,15 @@ impl ErrorLog {
 }
 
 /// This plugin defines the schedule that runs in the main render pass.
+#[plugin(build(add_main_pass_schedule))]
 pub struct MainRenderPassPlugin;
-impl Plugin for MainRenderPassPlugin {
-    fn build(self, app: App) -> App {
-        let mut schedule = MainRenderPassSchedule::new();
-        schedule.on_update(render_mesh_material)
-            .expect("an unordered system can't conflict with the graph");
-        app.add_resource(schedule)
-    }
+
+/// Adds the main pass schedule. `#[system]` can't add systems to it, so this does.
+fn add_main_pass_schedule(_plugin: MainRenderPassPlugin, app: App) -> App {
+    let mut schedule = MainRenderPassSchedule::new();
+    schedule.on_update(render_mesh_material)
+        .expect("an unordered system can't conflict with the graph");
+    app.add_resource(schedule)
 }
 
 /// The resource that contains the system graphs that run during the

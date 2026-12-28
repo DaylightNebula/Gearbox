@@ -9,7 +9,7 @@ use std::{hash::{Hash, Hasher}, marker::PhantomData, sync::{Arc, atomic::{Atomic
 use ahash::AHasher;
 use anarchy::{Res, Resource, SystemPin, World, pin};
 use anyhow::bail;
-use crate::{App, Graphics, Plugin, run_async};
+use crate::{Graphics, plugin, run_async, system};
 use getset::Getters;
 use derive_more::{Deref, DerefMut};
 use image::{GenericImageView, ImageBuffer, Rgba};
@@ -20,14 +20,8 @@ use crate::{Asset, AssetContent, AssetVault, BindableAssetVault, Handle, HandleI
 
 /// Plugin that adds the [`AtlasTextureVault`] asset vault resource to the app as well
 /// as the needed upkeep systems.
+#[plugin(resources(AtlasTextureVault::default()))]
 pub struct AtlasTexturesPlugin;
-impl Plugin for AtlasTexturesPlugin {
-    fn build(self, app: App) -> App {
-        app.add_resource(AtlasTextureVault::default())
-            .on_render_startup_with(setup_blank_texture, pin(SystemPin::Start))
-            .on_render_update_with(update_atlas_textures, pin(SystemPin::Start))
-    }
-}
 
 /// A minimal append-only bin packer: rects are placed left-to-right in horizontal shelves
 /// and never moved once placed, growing the page (power-of-two doubling) when they don't
@@ -286,6 +280,7 @@ fn atlas_page_descriptor() -> magician_vgpu::TextureDescriptor {
 }
 
 /// Loads the 1x1 white texture returned by `empty_texture`.
+#[system(AtlasTexturesPlugin, RenderStartup, pin(SystemPin::Start))]
 pub fn setup_blank_texture(
     world: World,
     vault: Res<AtlasTextureVault>
@@ -301,6 +296,7 @@ pub fn setup_blank_texture(
     }
 }
 
+#[system(AtlasTexturesPlugin, Render, pin(SystemPin::Start))]
 pub fn update_atlas_textures(
     graphics: Res<Graphics>,
     vault: Res<AtlasTextureVault>

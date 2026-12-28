@@ -21,6 +21,8 @@ anyhow = "1"
 getset = "0.1.7"
 log = "0.4"
 shaders = { path = "./shaders" }
+gearbox_macros = { path = "./macros" }
+inventory = "0.3.25"
 
 winit = { version = "0.30", features = ["android-native-activity"] }
 ahash = { version = "0.8.12", default-features = false, features = ["std", "compile-time-rng"] }

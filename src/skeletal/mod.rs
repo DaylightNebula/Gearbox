@@ -1,4 +1,4 @@
-use crate::{App, Plugin};
+use crate::plugin;
 
 pub mod anim;
 pub mod data;
@@ -16,10 +16,5 @@ pub use vault::*;
 
 /// Adds skinned-mesh loading (glTF/FBX) and rendering to a `crate::App`.
 /// Registers the `SkeletalMeshVault` resource; see `vault::SkeletalMeshVaultPlugin`.
+#[plugin(plugins(SkeletalMeshVaultPlugin), resources(AnimationVault::default()))]
 pub struct SkeletalMeshPlugin;
-impl Plugin for SkeletalMeshPlugin {
-    fn build(self, app: App) -> App {
-        app.add_plugin(SkeletalMeshVaultPlugin)
-            .add_resource(AnimationVault::default())
-    }
-}

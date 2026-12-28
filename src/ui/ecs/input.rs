@@ -3,13 +3,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use anarchy::{Component, EntityID, Event, Res, ResMut, Resource, World};
-use crate::{Graphics, WindowDimensions, WindowEvent};
+use anarchy::{Component, EntityID, Event, Res, ResMut, Resource, SystemPin, World, pin};
+use crate::{Graphics, WindowDimensions, WindowEvent, system};
 use magician_vgpu::glam::{Vec2, Vec4};
 use web_time::Instant;
 use winit::{event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::{Key, ModifiersState, NamedKey}, raw_window_handle::RawDisplayHandle};
 
-use crate::ui::{SDFFont, TextHover, Theme};
+use crate::ui::{SDFFont, TextHover, Theme, UIPlugin};
 
 /// Wheel pixels that count as one notch.
 const PX_PER_NOTCH: f32 = 50.0;
@@ -103,6 +103,7 @@ pub struct ScrollDrag {
 }
 
 /// Reads this frame's window events into `UiInput`.
+#[system(UIPlugin, Render, pin(SystemPin::Start))]
 pub(crate) fn read_ui_input(mut input: ResMut<UiInput>, window_events: Event<WindowEvent>, graphics: Res<Graphics>, window: Res<WindowDimensions>) {
     let input = &mut *input;
     // a capture lasts through the frame its button is let go

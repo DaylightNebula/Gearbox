@@ -1,21 +1,15 @@
 use anarchy::{Event, Res, ResMut, Resource, SystemPin, World, pin};
 use magician_vgpu::{LoadOp, PassAttachment, PassTarget, StoreOp};
 
-use crate::{App, Frame, Graphics, Plugin, WindowEvent};
+use crate::{Frame, Graphics, WindowEvent, plugin, system};
 
 pub use egui as egui;
 
 /// Plugin that wires up `egui` rendering. Sets up an [`EguiCtx`] resource on render startup,
 /// then begins and ends an egui pass around every render frame so systems can draw egui UI
 /// during the normal render schedule.
+#[plugin]
 pub struct EguiPlugin;
-impl Plugin for EguiPlugin {
-    fn build(self, app: App) -> App {
-        app.on_render_startup(setup_egui)
-            .on_render_update_with(start_egui_frame, pin(SystemPin::Start))
-            .on_render_update_with(end_egui_frame, pin(SystemPin::End))
-    }
-}
 
 /// Resource bundling the `egui` context, `winit` integration state, and `wgpu` renderer used
 /// to draw UI each frame. Inserted by [`EguiPlugin`]; use `context` to build UI in your own
@@ -34,6 +28,7 @@ impl std::fmt::Debug for EguiCtx {
     }
 }
 
+#[system(EguiPlugin, RenderStartup)]
 fn setup_egui(
     world: World,
     graphics: Res<Graphics>
@@ -59,6 +54,7 @@ fn setup_egui(
 }
 
 // Pinned to the start of the render schedule so the egui pass is open before any other render system.
+#[system(EguiPlugin, Render, pin(SystemPin::Start))]
 fn start_egui_frame(
     graphics: Res<Graphics>,
     mut ctx: ResMut<EguiCtx>,
@@ -85,6 +81,7 @@ fn start_egui_frame(
 }
 
 // Pinned to the end of the render schedule so it captures UI drawn by every other render system.
+#[system(EguiPlugin, Render, pin(SystemPin::End))]
 fn end_egui_frame(
     graphics: Res<Graphics>,
     mut ctx: ResMut<EguiCtx>,

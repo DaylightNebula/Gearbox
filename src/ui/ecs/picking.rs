@@ -1,9 +1,10 @@
 //! Finds the entity node under the pointer.
 
-use anarchy::{EntityID, Event, Query, Res, ResMut, World};
+use anarchy::{EntityID, Event, Query, Res, ResMut, SystemPin, World, after, pin};
+use crate::system;
 use magician_vgpu::glam::Vec2;
 
-use crate::ui::{ComputedNode, EntityUiElements, Interaction, Node, TextPlacement, TextSpan, UiInput};
+use crate::ui::{ComputedNode, EntityUiElements, Interaction, Node, TextPlacement, TextSpan, UIPlugin, UiInput, read_ui_input};
 
 /// The topmost of `targets` (id, node) shown in layout pass `pass` and holding `point`.
 pub fn topmost(targets: impl IntoIterator<Item = (EntityID, ComputedNode)>, point: Vec2, pass: u64) -> Option<EntityID> {
@@ -23,6 +24,7 @@ pub fn interaction_of(id: EntityID, hovered: Option<EntityID>, captured: Option<
 /// Hit tests the entity nodes with an `Interaction` against the pointer, using last frame's
 /// layout. The topmost one under it is hovered, and the one a press lands on is captured until
 /// the button is let go. Immediate mode windows under the pointer hide the nodes beneath them.
+#[system(UIPlugin, Render, pin(SystemPin::Start), after(read_ui_input))]
 pub fn pick_ui(world: World, mut input: ResMut<UiInput>, layout: Res<EntityUiElements>, mut nodes: Query<&'static ComputedNode>) {
     let mut opaque = false;
     // the topmost scrollbar under the pointer: (stack, node, axis)
@@ -82,6 +84,7 @@ pub fn span_under<'a>(targets: impl IntoIterator<Item = (EntityID, u32, &'a Text
 }
 
 /// Finds the hoverable span under the pointer in last frame's entity text, see `TextHover`.
+#[system(UIPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 pub(crate) fn hover_text_spans(world: World, mut input: ResMut<UiInput>, layout: Res<EntityUiElements>, hovered: Event<TextHover>) {
     let mut found = None;
     if !input.over_windows {

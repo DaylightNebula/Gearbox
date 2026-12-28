@@ -3,11 +3,11 @@ use std::{collections::LinkedList, f32::consts::PI};
 use ahash::AHashMap;
 use anarchy::Component;
 use getset::Getters;
-use anarchy::{Query, Res};
-use crate::{AssetVault, Handle, RenderDeltaTime, Transform};
+use anarchy::{Query, Res, SystemPin, pin};
+use crate::{AssetVault, Handle, RenderDeltaTime, Transform, system};
 use magician_vgpu::glam::{Mat4, Quat, Vec3};
 
-use crate::skeletal::{data::{Animation, Interpolation, ModelBone, PreProcessAnimation}, model::SkeletalMesh};
+use crate::skeletal::{data::{Animation, Interpolation, ModelBone, PreProcessAnimation}, model::SkeletalMesh, vault::SkeletalMeshVaultPlugin};
 
 pub mod vault;
 
@@ -204,6 +204,7 @@ impl Animator {
 
 /// Render system that advances every playing `Animator` by `RenderDeltaTime`, so playback
 /// follows the app's clock (and is repeatable with a fixed time step).
+#[system(SkeletalMeshVaultPlugin, Render, pin(SystemPin::Start))]
 pub fn advance_animators(mut animators: Query<&'static mut Animator>, delta_time: Res<RenderDeltaTime>) {
     while let Some((_id, mut animator)) = animators.next().unwrap() {
         if let Some(state) = animator.state.as_mut() { state.time += delta_time.0; }

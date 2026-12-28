@@ -1,0 +1,14 @@
+{
+  "key": "f0c218d96069f82327d4a88c7b14932df0f1ff5d586ca98e0d0cf2f91253c8fe",
+  "slot": "c0de8fd767e51cc0a122ac749490c345f92133d14215bb223fcd7f4094c08a6a",
+  "id": "cc976af9db405c46e2df1dc79d1dca8a97b50380b1867a5fbaab1a7f4bfcb4e5",
+  "observed": {
+    "env": {},
+    "files": {
+      "src/lib.rs": "c63039304b44af5c8aa0c313d2873039f671f3b08c29071745d17e9e06e2682a",
+      "src/plugin.rs": "c27493d71678259dfe72a535c1c415415028d121cd884ddd9b7163c4be87aacc",
+      "src/system.rs": "32ae6f62d947f5ee6b04f65bb13b46c621a4beacbf8308c1688c20896a8b18ad"
+    }
+  },
+  "portable": false
+}

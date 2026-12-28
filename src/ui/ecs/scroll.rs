@@ -1,15 +1,17 @@
 //! Scrolls entity nodes with `Overflow::Scroll` or `Overflow::Auto` by the wheel and their
 //! scrollbars.
 
-use anarchy::{EntityID, Query, Res, ResMut, World};
+use anarchy::{EntityID, Query, Res, ResMut, SystemPin, World, after, pin};
+use crate::system;
 use magician_vgpu::glam::Vec2;
 
-use crate::ui::{ComputedNode, EntityUiElements, Node, ScrollDrag, Scrolled, TextInput, UiFocus, UiInput, input::SCROLL_PER_NOTCH};
+use crate::ui::{ComputedNode, EntityUiElements, Node, ScrollDrag, Scrolled, TextInput, UIPlugin, UiFocus, UiInput, input::SCROLL_PER_NOTCH, pick_ui};
 
 /// Wheel scrolls the innermost node under the pointer that can still move that way, dragging a
 /// thumb scrolls its node, and clicking a track pages toward the pointer. Offsets are written to
 /// each node's `Style::scroll` and kept within what last frame's layout allowed. A focused
 /// multiline `TextInput` under the pointer keeps the wheel for itself.
+#[system(UIPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 pub fn scroll_nodes(world: World, mut input: ResMut<UiInput>, layout: Res<EntityUiElements>, focus: Res<UiFocus>, mut nodes: Query<&'static ComputedNode>) {
     let input = &mut *input;
     if !input.down { input.scroll_drag = None; }

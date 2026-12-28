@@ -2,8 +2,8 @@
 //! however you like: the widget updates its own value as it's used and sends events. The
 //! themed widgets in `themed` are built from these.
 
-use anarchy::{Component, EntityID, Event, Query, Res, ResMut, SystemPin, World, after, and, before, pin};
-use crate::{App, Plugin};
+use anarchy::{Component, EntityID, Event, Query, Res, ResMut, SystemPin, World, after, before, pin};
+use crate::{plugin, system};
 use serde::{Deserialize, Serialize};
 
 use magician_vgpu::glam::{Vec2, Vec4};
@@ -215,29 +215,17 @@ pub struct Tooltip(pub String);
 /// pin see this frame's values and events. `TextInput`s also write what they show into their
 /// `Text` in the `End` pin. Added by `WidgetPlugin`, or on its own to style
 /// every widget yourself.
+#[plugin]
 pub struct UiWidgetsPlugin;
 
-impl Plugin for UiWidgetsPlugin {
-    fn build(self, app: App) -> App {
-        let start = || and(pin(SystemPin::Start), after(pick_ui));
-        app.on_render_update_with(press_buttons, start())
-            .on_render_update_with(flip_checkboxes, start())
-            .on_render_update_with(drag_sliders, start())
-            .on_render_update_with(select_radios, start())
-            .on_render_update_with(edit_text_inputs, start())
-            .on_render_update_with(toggle_collapsibles, start())
-            .on_render_update_with(drag_handles, start())
-            .on_render_update_with(run_menus, start())
-            .on_render_update_with(show_text_inputs, and(pin(SystemPin::End), before(layout_entity_ui)))
-    }
-}
-
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn press_buttons(input: Res<UiInput>, mut buttons: Query<&'static Button>, sent: Event<Activate>) {
     while let Ok(Some((id, button))) = buttons.next() {
         if !button.disabled && input.activated(id) { sent.send(Activate { entity: id }); }
     }
 }
 
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn flip_checkboxes(input: Res<UiInput>, mut checkboxes: Query<&'static mut Checkbox>, sent: Event<ValueChange<bool>>) {
     while let Ok(Some((id, mut checkbox))) = checkboxes.next() {
         if !checkbox.disabled && input.activated(id) {
@@ -247,6 +235,7 @@ fn flip_checkboxes(input: Res<UiInput>, mut checkboxes: Query<&'static mut Check
     }
 }
 
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn drag_sliders(input: Res<UiInput>, mut sliders: Query<(&'static mut Slider, &'static ComputedNode)>, sent: Event<ValueChange<f64>>) {
     while let Ok(Some((id, (mut slider, node)))) = sliders.next() {
         if slider.disabled || !input.down || input.captured != Some(id) || node.size.x <= 0.0 { continue }
@@ -258,6 +247,7 @@ fn drag_sliders(input: Res<UiInput>, mut sliders: Query<(&'static mut Slider, &'
     }
 }
 
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn select_radios(world: World, input: Res<UiInput>, mut buttons: Query<&'static RadioButton>, sent: Event<ValueChange<usize>>) {
     let mut clicked = vec![];
     while let Ok(Some((id, button))) = buttons.next() {
@@ -293,6 +283,7 @@ fn index_under(texts: &EntityUiElements, id: EntityID, text: &str, cursor: Vec2)
     Some(placement.layout.index_at(placement.local(cursor)))
 }
 
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn edit_text_inputs(
     world: World,
     input: Res<UiInput>,
@@ -373,6 +364,7 @@ fn edit_text_inputs(
 
 /// Writes each `TextInput`'s text, caret, selection and scroll into its node's `Text`, before
 /// entity nodes are laid out.
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::End), before(layout_entity_ui))]
 pub(crate) fn show_text_inputs(
     focus: Res<UiFocus>,
     delta: Res<RenderDeltaTime>,
@@ -440,6 +432,7 @@ fn set_display(world: &World, id: EntityID, display: Display) {
     }
 }
 
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn toggle_collapsibles(world: World, input: Res<UiInput>, mut collapsibles: Query<&'static mut Collapsible>, sent: Event<ValueChange<bool>>) {
     while let Ok(Some((id, mut collapsible))) = collapsibles.next() {
         let children = world.hierarchy().children(id).map(|children| children.to_vec()).unwrap_or_default();
@@ -468,6 +461,7 @@ fn set_menu(world: &World, id: EntityID, change: impl FnOnce(&mut Menu)) {
 
 /// Opens context menus and submenus, sends `Activate` for chosen items, closes menus, and places
 /// the open ones on screen.
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn run_menus(world: World, input: Res<UiInput>, layout: Res<EntityUiElements>, mut menus: Query<&'static Menu>, sent: Event<Activate>) {
     let mut open = vec![];
     while let Ok(Some((id, menu))) = menus.next() { if menu.open { open.push(id); } }
@@ -537,6 +531,7 @@ fn run_menus(world: World, input: Res<UiInput>, layout: Res<EntityUiElements>, m
     }
 }
 
+#[system(UiWidgetsPlugin, Render, pin(SystemPin::Start), after(pick_ui))]
 fn drag_handles(world: World, input: Res<UiInput>, mut handles: Query<&'static DragHandle>) {
     if !input.down || input.delta == Default::default() { return }
     let mut dragged = vec![];

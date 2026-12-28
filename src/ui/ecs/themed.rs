@@ -2,13 +2,14 @@
 //! widgets in `controls`. Each builder returns a `UiBundle` to spawn with `spawn_ui`, and
 //! `restyle_themed` keeps every themed widget's look in step with its state and the `UiTheme`.
 
-use anarchy::{Component, ComponentMeta, EntityID, Query, Res, World};
+use anarchy::{Component, ComponentMeta, EntityID, Query, Res, SystemPin, World, before, pin};
+use crate::system;
 use magician_vgpu::glam::{Vec2, Vec4};
 
 use crate::ui::{
     Align, AlignItems, Background, Button, Checkbox, Collapsible, Display, DragHandle, Interaction, JustifyContent, Menu, MenuItem,
     Node, PositionType, RadioButton, RadioGroup, Rect, RectCorners, Overflow, Slider, Style, Text, TextInput, Theme,
-    Tone, Tooltip, UiBundle, UiFocus, UiInput, UiTheme, Val, local_theme, px,
+    Tone, Tooltip, UiBundle, UiFocus, UiInput, UiTheme, Val, WidgetPlugin, layout_entity_ui, local_theme, px, show_text_inputs,
     widgets::{
         CHECK, DIGIT, FONT_SIZE, GAP, GROOVE, HEADING_FONT_SIZE, INDENT, KNOB, LED, LIP, MARKER, NONE, PAD, RADIUS, ROW,
         SEG_A, SEG_B, SEG_C, SEG_D, SEG_E, SEG_F, SEG_G, SEGMENT, SLIDER, SMALL_FONT_SIZE, SWATCH, SWITCH, TEXT_INSET, segments,
@@ -771,6 +772,7 @@ impl Restyle<'_> {
 
 /// Styles every themed widget for its state and the theme, then sets every `Label`'s text.
 /// Runs in the `End` pin, before entity nodes are laid out.
+#[system(WidgetPlugin, Render, pin(SystemPin::End), before(layout_entity_ui), before(show_text_inputs))]
 pub(crate) fn restyle_themed(world: World, theme: Res<UiTheme>, input: Res<UiInput>, focus: Res<UiFocus>, mut widgets: Query<&'static Themed>) {
     let mut themed = vec![];
     while let Ok(Some((id, widget))) = widgets.next() { themed.push((id, widget.clone())); }

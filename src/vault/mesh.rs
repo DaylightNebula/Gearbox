@@ -3,19 +3,14 @@ use std::{any::TypeId, hash::{Hash, Hasher}, io::{BufReader, Cursor}, sync::Arc}
 use ahash::AHasher;
 use anarchy::{AsAny, EntityID, Res, Resource, SystemPin, World, pin};
 use anyhow::Context;
-use crate::{App, Graphics, Plugin, run_async};
+use crate::{Graphics, plugin, run_async, system};
 use derive_more::{Deref, DerefMut};
 use mutual::{CowData, DashMap, RefCowData};
 
 use crate::{Asset, AssetContent, AssetVault, BasicMesh, Handle, LoadableAssetVault, Mesh, ShapeMeshData, glam::{Vec2, Vec3}, shaders};
 
+#[plugin(resources(MeshAssetVault::default()))]
 pub struct MeshAssetPlugin;
-impl Plugin for MeshAssetPlugin {
-    fn build(self, app: App) -> App {
-        app.add_resource(MeshAssetVault::default())
-            .on_render_update_with(finalize_mesh_loads, pin(SystemPin::Start))
-    }
-}
 
 #[derive(Deref, DerefMut, AsAny)]
 pub struct MeshAsset(pub Box<dyn Mesh>);
@@ -220,6 +215,7 @@ fn parse_obj(bytes: &[u8]) -> anyhow::Result<ShapeMeshData> {
 /// Uploads every mesh parsed by a background [`MeshAssetVault::load`] to the GPU, converting
 /// its [`ShapeMeshData`] intermediary into a real [`MeshAsset`]. Runs on the render schedule
 /// since GPU buffer creation must happen on the render thread.
+#[system(MeshAssetPlugin, Render, pin(SystemPin::Start))]
 pub fn finalize_mesh_loads(
     graphics: Res<Graphics>,
     vault: Res<MeshAssetVault>

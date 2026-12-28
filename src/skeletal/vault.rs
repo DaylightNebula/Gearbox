@@ -6,21 +6,15 @@ use anyhow::Context;
 use derive_more::{Deref, DerefMut};
 use gltf::Gltf;
 use mutual::{CowData, DashMap, RefCowData};
-use crate::{App, AssetContent, AssetVault, BasicMaterial, Graphics, Handle, LazyAssetVault, LoadableAssetVault, Material, MaterialVault, MeshAssetVault, Plugin, glam::Vec4, run_async};
+use crate::{AssetContent, AssetVault, BasicMaterial, Graphics, Handle, LazyAssetVault, LoadableAssetVault, Material, MaterialVault, MeshAssetVault, glam::Vec4, plugin, run_async, system};
 
-use crate::skeletal::{AnimationSet, AnimationVault, MAX_SKELETAL_BONES, SkeletalMesh, SkeletalMeshHandle, advance_animators, loader};
+use crate::skeletal::{AnimationSet, AnimationVault, MAX_SKELETAL_BONES, SkeletalMesh, SkeletalMeshHandle, loader};
 
 /// Registers the `SkeletalMeshVault` resource and the render-schedule system
 /// that finishes loading meshes queued by it. Required for `SkeletalMeshVault::load`
 /// to ever resolve a queued glTF/FBX file into a usable `SkeletalMesh`.
+#[plugin(resources(SkeletalMeshVault::default()))]
 pub struct SkeletalMeshVaultPlugin;
-impl Plugin for SkeletalMeshVaultPlugin {
-    fn build(self, app: App) -> App {
-        app.add_resource(SkeletalMeshVault::default())
-            .on_render_update_with(load_inprogress, pin(SystemPin::End))
-            .on_render_update_with(advance_animators, pin(SystemPin::Start))
-    }
-}
 
 /// The source file format to parse a `SkeletalMeshVault::load` call's content as.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -182,6 +176,7 @@ impl LoadableAssetVault for SkeletalMeshVault {
 /// `mesh` cache. Pinned to the end of the render schedule, after every other render
 /// system this frame, so a mesh finished here becomes visible to the rest of the
 /// render schedule starting next frame. Meshes that fail to load are logged and dropped.
+#[system(SkeletalMeshVaultPlugin, Render, pin(SystemPin::End))]
 pub fn load_inprogress(
     world: World,
     graphics: Res<Graphics>,

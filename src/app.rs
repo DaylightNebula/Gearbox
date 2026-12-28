@@ -634,3 +634,98 @@ fn dbg_schedules(
         ui.label(format!(" - Render -> {} FPS", 1.0 / render.0));
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use anarchy::{ResMut, SystemPin, after, after_meta, pin};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    use crate::{plugin, system};
+    use super::*;
+
+    /// The names of the systems that ran, in order.
+    #[derive(Debug, Default, Resource)]
+    struct Ran(Vec<&'static str>);
+
+    /// Tags the systems `last` waits for.
+    struct Early;
+
+    #[plugin(plugins(HandwrittenPlugin), resources(Ran::default()), build(finish_macro_plugin))]
+    struct MacroPlugin { greeting: &'static str }
+
+    fn finish_macro_plugin(plugin: MacroPlugin, app: App) -> App {
+        app.world().resource_mut::<Ran>().unwrap().0.push(plugin.greeting);
+        app
+    }
+
+    // declared out of order, so only the instructions can put them in order
+    #[system(MacroPlugin, Update, after_meta([TypeId::of::<Early>()]))]
+    fn last(mut ran: ResMut<Ran>) { ran.0.push("last"); }
+
+    #[system(MacroPlugin, Update, [Early], pin(SystemPin::Normal), after(first))]
+    fn second(mut ran: ResMut<Ran>) { ran.0.push("second"); }
+
+    #[system(MacroPlugin, Update, [Early])]
+    fn first(mut ran: ResMut<Ran>) { ran.0.push("first"); }
+
+    #[system(MacroPlugin, Startup)]
+    #[system(MacroPlugin, Render)]
+    fn in_two_schedules() {}
+
+    #[system(MacroPlugin, Update)]
+    #[cfg(any())]
+    fn compiled_out() {}
+
+    struct HandwrittenPlugin;
+    impl Plugin for HandwrittenPlugin {
+        fn build(self, app: App) -> App { app.add_plugin_systems::<Self>() }
+    }
+
+    #[system(HandwrittenPlugin, Resume)]
+    fn on_handwritten() {}
+
+    #[plugin]
+    struct CyclePlugin;
+
+    #[system(CyclePlugin, Update, after(cycle_b))]
+    fn cycle_a() {}
+
+    #[system(CyclePlugin, Update, after(cycle_a))]
+    fn cycle_b() {}
+
+    /// How many systems each schedule of `app` has, in the order of `AppSchedule`'s variants.
+    fn system_counts(app: &App) -> [usize; 5] {
+        [&app.startup, &app.update, &app.render_startup, &app.render, &app.resume].map(|graph| graph.nodes().count())
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn macro_plugin_adds_its_own_systems_once() {
+        // some features add systems to every app
+        let base = system_counts(&App::new());
+        let app = App::new()
+            .add_plugin(MacroPlugin { greeting: "built" })
+            .add_plugin(MacroPlugin { greeting: "ignored" });
+
+        let counts = system_counts(&app);
+        let added: Vec<_> = counts.iter().zip(base).map(|(count, base)| count - base).collect();
+        assert_eq!(added, [1, 3, 0, 1, 1]);
+        assert!(app.build_error.is_none());
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn macro_systems_follow_their_order_and_tags() {
+        let app = App::new().add_plugin(MacroPlugin { greeting: "built" });
+        SingleThreadedExecutor::new().run(&app.world, &app.update).unwrap();
+        assert_eq!(app.world.resource::<Ran>().unwrap().0, ["built", "first", "second", "last"]);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn conflicting_macro_systems_are_reported() {
+        let app = App::new().add_plugin(CyclePlugin);
+        assert!(app.build_error.is_some());
+    }
+}

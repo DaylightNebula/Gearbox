@@ -13,7 +13,7 @@ A simple ECS based renderer and app framework for `Anarchy`, built on top of `wi
   runs a primary update graph at a fixed tick rate (`UpdateRate`), independent of rendering
   and on its own threads natively, and a render graph once per frame. Window and device
   events are sent into the ECS as `WindowEvent` and `DeviceEvent`, `UpdateDeltaTime` and
-  `RenderDeltaTime` are kept up to date, and `spawn` hands out entity ids.
+  `RenderDeltaTime` are kept up to date.
 - `Plugin`s for packaging and sharing functionality, and `EguiPlugin` for `egui` debug UI.
 - `GearboxRenderPlugin` — an `App` plugin that adds a main render pass and
   draws every entity carrying a `Transform`, `MaterialRef`, and `MeshRef`,
@@ -52,8 +52,8 @@ must also depend on `anarchy` directly.
 ### A rotating triangle
 
 ```rust
-use gearbox::anarchy::{Query, Res, World};
-use gearbox::{App, BasicMaterial, BasicMesh, Camera, GearboxRenderPlugin, Graphics, MaterialRef, MeshRef, Transform, spawn};
+use gearbox::anarchy::{EntityBuilder, Query, Res, World};
+use gearbox::{App, BasicMaterial, BasicMesh, Camera, GearboxRenderPlugin, Graphics, LazyAssetVault, MaterialRef, MaterialVault, MeshRef, Transform};
 use gearbox::magician_vgpu::{glam::{self, Quat}, rust::{Vec2, Vec3}};
 use gearbox::shaders::basic_vertex;
 
@@ -65,7 +65,7 @@ fn main() -> gearbox::anyhow::Result<()> {
         .run()
 }
 
-fn setup(world: World, graphics: Res<Graphics>) {
+fn setup(world: World, graphics: Res<Graphics>, materials: Res<MaterialVault>) {
     let vertices: [basic_vertex::VertexInput; 3] = [
         basic_vertex::VertexInput { position: Vec3::new(0.0, 0.5, 0.0), uvs: Vec2::new(0.5, 0.0), normals: Vec3::default() },
         basic_vertex::VertexInput { position: Vec3::new(-0.5, -0.5, 0.0), uvs: Vec2::new(0.0, 1.0), normals: Vec3::default() },
@@ -74,18 +74,24 @@ fn setup(world: World, graphics: Res<Graphics>) {
 
     let mesh = BasicMesh::new(&*graphics, &vertices, &[0, 1, 2]);
 
+    // materials live in a vault, and entities refer to them by handle
+    let material = materials.allocate(1).unwrap();
+    materials.store(&world, material.clone(), Box::new(BasicMaterial::new(glam::Vec4::new(0.1, 0.8, 0.2, 1.0))));
+
     // renderable entity: needs a Transform + MaterialRef + MeshRef
-    spawn(&world, vec![
-        Box::new(Transform::identity()),
-        Box::new(MaterialRef::new(BasicMaterial::new(glam::Vec4::new(0.1, 0.8, 0.2, 1.0)))),
-        Box::new(MeshRef::new(mesh)),
-    ]);
+    world.spawn(
+        EntityBuilder::new()
+            .push(Transform::identity())
+            .push(MaterialRef::new(material))
+            .push(MeshRef::new(mesh))
+    );
 
     // camera entity: needs a Transform + Camera
-    spawn(&world, vec![
-        Box::new(Transform::new(glam::Vec3::new(0.0, 0.0, 6.0), glam::Quat::IDENTITY, glam::Vec3::ONE)),
-        Box::new(Camera::default()),
-    ]);
+    world.spawn(
+        EntityBuilder::new()
+            .push(Transform::new(glam::Vec3::new(0.0, 0.0, 6.0), glam::Quat::IDENTITY, glam::Vec3::ONE))
+            .push(Camera::default())
+    );
 }
 
 fn update(mut query: Query<(&'static MeshRef, &'static mut Transform)>) {
@@ -99,20 +105,27 @@ See `examples/basic.rs` for the full runnable version.
 
 ### Built-in shapes and a textured material
 
-`ShapeBuilder` generates a `BasicMesh` from one or more primitive shapes:
+`ShapeBuilder` generates a `BasicMesh` from one or more primitive shapes, and `TextureVault`
+loads textures in the background. In a render startup system like `setup` above:
 
 ```rust
-use gearbox::{MaterialRef, MeshRef, ShapeBuilder, SimpleTexturedMaterial, Transform, glam::*};
+use gearbox::{AssetContent, LazyAssetVault, MaterialRef, MeshRef, ShapeBuilder, SimpleTexturedMaterial, TextureType, TextureVault, Transform, glam::*};
 
 let mesh = ShapeBuilder::new()
     .cube(Vec3::ZERO, Quat::IDENTITY, 1.0, 1.0, 1.0)
     .build_mesh(&graphics)?;
 
-spawn(&world, vec![
-    Box::new(Transform::new(Vec3::new(2.5, 0.0, 0.0), Quat::IDENTITY, Vec3::ONE)),
-    Box::new(MaterialRef::new(SimpleTexturedMaterial::from_png(&graphics, include_bytes!("./cobblestone.png"))?)),
-    Box::new(MeshRef::new(mesh)),
-]);
+let textures = TextureVault::current(&world, &graphics)?;
+let texture = textures.load(&world, AssetContent::LocalPath("./examples/cobblestone.png".into()), TextureType::PNG)?;
+let material = materials.allocate(1)?;
+materials.store(&world, material.clone(), Box::new(SimpleTexturedMaterial::new(texture)));
+
+world.spawn(
+    EntityBuilder::new()
+        .push(Transform::new(Vec3::new(2.5, 0.0, 0.0), Quat::IDENTITY, Vec3::ONE))
+        .push(MaterialRef::new(material))
+        .push(MeshRef::new(mesh))
+);
 ```
 
 `ShapeBuilder` also supports `sphere`, `sphere_subdivided`, `capsule`,
@@ -231,7 +244,7 @@ fn settings_ui(mut widget: ResMut<Widget>) {
 }
 ```
 
-See the `ui_*` examples, and the `gearbox:ui-*` skills below for the full API.
+See the `ui_*` examples for more.
 
 ### Skinned meshes (`skeletal` feature)
 
@@ -244,12 +257,13 @@ let (mesh, material, animations) = meshes.load(&world, AssetContent::LocalPath("
 let mut animator = Animator::empty();
 animator.load_animations(animations);
 animator.play("Idle", true);
-spawn(&world, vec![
-    Box::new(Transform::identity()),
-    Box::new(MaterialRef::new(material)),
-    Box::new(animator),
-    Box::new(MeshRef::new(mesh)),
-]);
+world.spawn(
+    EntityBuilder::new()
+        .push(Transform::identity())
+        .push(MaterialRef::new(material))
+        .push(animator)
+        .push(MeshRef::new(mesh))
+);
 ```
 
 See the `skeletal_gltf`, `skeletal_fbx` and `skeletal_viewer` examples. Their model files
@@ -266,10 +280,11 @@ casts, answered on the next tick.
 ```rust
 use gearbox::rapier::{Collider, PhysicsObject, PhysicsPlugin};
 
-spawn(&world, vec![
-    Box::new(Transform::new(Vec3::new(0.0, 10.0, 0.0), Quat::IDENTITY, Vec3::ONE)),
-    Box::new(PhysicsObject::movable(Collider::Sphere { radius: 0.5 }, 1.0)),
-]);
+world.spawn(
+    EntityBuilder::new()
+        .push(Transform::new(Vec3::new(0.0, 10.0, 0.0), Quat::IDENTITY, Vec3::ONE))
+        .push(PhysicsObject::movable(Collider::Sphere { radius: 0.5 }, 1.0))
+);
 ```
 
 ### Systems and plugins
@@ -295,6 +310,43 @@ impl Plugin for MyPlugin {
 
 Plugins are deduplicated by type: calling `add_plugin` twice with the same plugin type only
 builds it once.
+
+#### Plugins from macros
+
+`#[plugin]` writes the `Plugin` impl for you, and `#[system]` adds a function to a plugin from
+wherever the function is defined:
+
+```rust
+use gearbox::{App, anarchy::*, plugin, system};
+
+#[derive(Debug, Default, Resource)]
+struct Score(u32);
+
+struct Scoring; // a tag, any type works
+
+#[plugin(resources(Score::default()))]
+struct ScorePlugin;
+
+#[system(ScorePlugin, Update, [Scoring])]
+fn add_point(mut score: ResMut<Score>) { score.0 += 1; }
+
+#[system(ScorePlugin, Update, after(add_point))]
+fn show_score(score: Res<Score>) { println!("score: {}", score.0); }
+```
+
+- **`#[system(plugin, schedule, [tags], order, ..)]`** takes an `AppSchedule` variant
+  (`Startup`, `Update`, `RenderStartup`, `Render` or `Resume`), then optional tags for
+  `before_meta`/`after_meta` and any number of instructions. Repeat it to add a system to
+  more than one schedule.
+- **`#[plugin(plugins(..), resources(..), build(function))]`** takes other plugins and
+  resources to add, and a `fn(Self, App) -> App` for anything else, such as setup that uses
+  the plugin's fields. All are optional.
+- **Handwritten plugins** can use `#[system]` too, by calling
+  `app.add_plugin_systems::<Self>()` in `build`.
+- **Gearbox's own plugins** are built this way, see `UIPlugin` for a larger example.
+  [`docs/plugin-macros.md`](docs/plugin-macros.md) explains how the macros work.
+- **Not supported:** generic plugins and systems, and systems in `MainRenderPassSchedule`.
+  Add those in a handwritten `build`.
 
 Systems built at runtime, which can't be told apart by their Rust type (such as ones loaded
 from wasm modules), go in with `add_system_raw(AppSchedule::Update, key, system, instruction,
@@ -354,32 +406,6 @@ cargo check --target wasm32-unknown-unknown --all-targets --all-features
 
 `trunk serve` builds the example named in `Trunk.toml` into `index.html`'s canvas. FBX loading
 is desktop-only, so `SkeletalMeshLoadType::FBX` doesn't exist on the web.
-
-## AI assistant skills
-
-This repository is also a Claude Code plugin marketplace. Its `gearbox` plugin teaches
-Claude how to build apps with the crate, including its current limitations. To install it
-for a project that depends on gearbox (install the `anarchy` plugin too, for the ECS
-itself):
-
-```sh
-claude plugin marketplace add DaylightNebula/Gearbox
-claude plugin install gearbox@gearbox
-```
-
-| Skill | Covers |
-| --- | --- |
-| `gearbox:app` | Setup, the `App` and its graphs, systems and ordering, rates and delta time, entities, events, plugins, background work, egui and the web |
-| `gearbox:rendering` | `GearboxRenderPlugin`, cameras and transforms, meshes, materials, textures, drawing in the main pass and custom materials or meshes |
-| `gearbox:ui-layout` | `UIPlugin`, `Style` and flexbox, `Val` sizes, the box model, anchors, absolute and fixed positioning, overflow and scrolling, text, colors, and `UINodeSDFRoot` trees with their events |
-| `gearbox:ui-entity-widgets` | Entity nodes built as `UiBundle`s (preferred for retained UI), shapes and icons, behavior-only widgets and their events, context menus, scrolling, hover styling, `themed::` builders, theming and `ThemeOverride`, frame order |
-| `gearbox:ui-immediate-widgets` | The `Widget` resource and `Ui` builder, windows, scroll areas, context menus, ids and state, theme and input |
-| `gearbox:skeletal` | Loading skinned glTF/FBX models, `Animator`, hiding sub-meshes |
-| `gearbox:physics` | `PhysicsPlugin`, `PhysicsObject` and `Collider`, forces, characters, raycasts and shape casts |
-
-The skills are plain Markdown in [`plugins/gearbox/skills/`](plugins/gearbox/skills), so
-other AI tools can read them too. Contributors working on the crate itself get a separate
-skill in `.claude/skills/gearbox`.
 
 ## Running the examples
 
