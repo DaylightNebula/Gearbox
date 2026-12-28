@@ -1,0 +1,23 @@
+{
+  "key": "6be4320c9082308a103ed077d04cc8d9461cd35a16a1cfa2e1a6056af39a9a29",
+  "slot": "e68449deec6ceb12404072874236546a831f92cf7016a05f6b2d50c4a120d67a",
+  "id": "c7c1c1d850aa29378a1b95048551de1ff278ec942dac791bea7deec80d7cba09",
+  "observed": {
+    "env": {},
+    "files": {
+      "shader_out/primary_fs_main.wgsl": "aca33c16c88333b47b4da60ad7324a9c4af13fbae7f3a59bce6e6b706b4f8b58",
+      "shader_out/primary_vs_main.wgsl": "b24778338382280a5702b498f33a9b799e751912d86aa55bf54da85f0d290f77",
+      "shader_out/simple_textured_atlas_main.wgsl": "3f51cc08eab8a848b1491c35524e0ec3ce262242c39e1d9c3a8db1dac0c03dfc",
+      "shader_out/simple_textured_main.wgsl": "bf7af9cbdf2cddbfa615a363da9991d6cdd1defa2d9c768895367c0e4a714db2",
+      "shader_out/skeletal_vertex_main.wgsl": "c2cf7e1afb0e5a18e0cf635b8b6d827a84c7cd1f7ac2210215ce57f796d178bd",
+      "src/basic_material.rs": "4e8b09cdb09d87321beb0cb3e6b47e26f96b95b46226b05613370c1bdc9e9089",
+      "src/basic_vertex.rs": "8ba2c4043b961bef26beda9995d49957f329d769fd4dde76e712ec1087af9e33",
+      "src/common.rs": "663ebf39dfed7d1ed622711a43e3fea05e162dfd173d3d5d605bc1e89abb3f2c",
+      "src/lib.rs": "9ac6cd65a09a6472e2abf415d75318e1b8df77e12ed278e026fc041697e790bc",
+      "src/simple_textured.rs": "932e5d4f48d40940cff925f6f019e60c793b0f0b14868c38d47337600d37dd6c",
+      "src/simple_textured_atlas.rs": "ec655d02cef381da7440ffdd717b969b894f22d0b44cd44b81873edde53d0f48",
+      "src/skeletal.rs": "d5eca6913bd2e0858135cbf0bfecca87f232b53c25bb40793596c115afd19c96"
+    }
+  },
+  "portable": false
+}

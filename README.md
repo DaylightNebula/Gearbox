@@ -32,10 +32,6 @@ A simple ECS based renderer and app framework for `Anarchy`, built on top of `wi
 - `rapier` (`rapier` feature) — rapier3d physics driving and driven by `Transform`s
   (formerly the `anarchy_rapier` crate).
 
-This crate is part of a small workspace of sibling crates (`anarchy`,
-`shader_magician/magician-vgpu`) referenced by relative path in `Cargo.toml`, so it is
-not currently usable as a standalone dependency outside that workspace layout.
-
 `gearbox` re-exports `anarchy`, `anyhow`, `magician_vgpu`, `glam` and `shaders`, so an app
 only needs `gearbox` itself. The exception is `#[derive(Component)]` and
 `#[derive(Resource)]`: their generated code names `::anarchy`, so an app that uses them

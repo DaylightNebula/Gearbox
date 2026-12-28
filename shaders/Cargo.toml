@@ -11,12 +11,12 @@ crate-type = ["cdylib", "rlib"]
 skeletal = []
 
 [dependencies]
-magician-rust = { path = "../../shader_magician/magician-rust" }
-magician-macros = { path = "../../shader_magician/magician-macros" }
-magician-vgpu = { path = "../../shader_magician/magician-vgpu" }
+magician-rust = { git = "https://github.com/DaylinSoftwareHouse/shader_magician.git", rev = "168b3885628946da9e1d3b523c745f8b3b825752" }
+magician-macros = { git = "https://github.com/DaylinSoftwareHouse/shader_magician.git", rev = "168b3885628946da9e1d3b523c745f8b3b825752" }
+magician-vgpu = { git = "https://github.com/DaylinSoftwareHouse/shader_magician.git", rev = "168b3885628946da9e1d3b523c745f8b3b825752" }
 
 bytemuck = "1.25.0"
 wgpu = { version = "29.0" }
 
 [build-dependencies]
-magician-rust = { path = "../../shader_magician/magician-rust" }
+magician-rust = { git = "https://github.com/DaylinSoftwareHouse/shader_magician.git", rev = "168b3885628946da9e1d3b523c745f8b3b825752" }

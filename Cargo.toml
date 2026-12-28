@@ -14,8 +14,8 @@ skeletal = ["shaders/skeletal", "dep:gltf", "dep:base64", "dep:ufbx"]
 rapier = ["dep:rapier3d", "dep:bimap", "dep:dashmap", "dep:chrono"]
 
 [dependencies]
-anarchy = { path = "../anarchy", features = ["glam"] }
-magician-vgpu = { path = "../shader_magician/magician-vgpu" }
+anarchy = { git = "https://github.com/DaylightNebula/Anarchy.git", rev = "1ce2a50a91b506860e5f534cf5ebde48462c3a20", features = ["glam"] }
+magician-vgpu = { git = "https://github.com/DaylinSoftwareHouse/shader_magician.git", rev = "168b3885628946da9e1d3b523c745f8b3b825752" }
 mutual = "1.0.2"
 anyhow = "1"
 getset = "0.1.7"

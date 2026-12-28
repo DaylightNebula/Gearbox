@@ -1,0 +1,27 @@
+{
+  "key": "294b6ad4ced406722aba5159846232ee1b1b0cd51daf2eaa860fad1898407f96",
+  "slot": "e637a6bd864bd0764365145fde84e6a25a5d25d7993ab6e8152b48cf7173d3f8",
+  "observed": {
+    "env": {},
+    "files": {
+      "src": "855349c4c76757a788c5d960b830f6ca3ba724dbd98811b5b0dfc715774cd1b8"
+    },
+    "root": "/Users/noahshaw/rust/Gearbox/shaders"
+  },
+  "digest": "2147b20ec3f1db3207108f00bdac2d155157cbfb94fa57d2ac053e3f8a56f610",
+  "output": {
+    "cfgs": [],
+    "check_cfgs": [],
+    "env": {},
+    "link_libs": [],
+    "link_search": [],
+    "link_args": [],
+    "metadata": {},
+    "warnings": [],
+    "errors": [],
+    "rerun_files": [
+      "src"
+    ],
+    "rerun_env": []
+  }
+}
