@@ -1,0 +1,28 @@
+[package]
+name = "gearbox_skeletal"
+description = "Skinned mesh loading, animation and rendering for Gearbox"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gearbox_asset.workspace = true
+gearbox_core.workspace = true
+gearbox_render.workspace = true
+anarchy.workspace = true
+magician-vgpu.workspace = true
+anyhow.workspace = true
+ahash.workspace = true
+bytemuck.workspace = true
+base64 = "0.22.1"
+derive_more.workspace = true
+getset.workspace = true
+gltf = "1.4.1"
+log.workspace = true
+mutual.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ufbx = "0.11.2"
+
+[build-dependencies]
+magician-rust.workspace = true

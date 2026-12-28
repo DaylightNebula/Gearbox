@@ -1,0 +1,23 @@
+[package]
+name = "gearbox_egui"
+description = "egui debug UI for Gearbox"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# Adds a window showing the update and render rates to `EguiPlugin`
+dbg-schedules = []
+
+[dependencies]
+gearbox_core.workspace = true
+anarchy.workspace = true
+magician-vgpu.workspace = true
+egui.workspace = true
+egui-wgpu = "0.34"
+egui-winit = { version = "0.34", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+egui-winit = { version = "0.34", default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+egui-winit = { version = "0.34", default-features = false, features = ["links"] }

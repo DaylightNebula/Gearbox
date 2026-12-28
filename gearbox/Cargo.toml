@@ -1,0 +1,103 @@
+[package]
+name = "gearbox"
+description = "An ECS-based renderer and app framework: every Gearbox crate behind one set of features"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["egui", "render", "ui"]
+# Asset vaults and texture loading, enabled by the features that need them
+asset = ["dep:gearbox_asset"]
+# The mesh renderer: cameras, materials, meshes and shapes
+render = ["asset", "dep:gearbox_render"]
+# Signed-distance-field UI and widgets (`gearbox::ui`)
+ui = ["asset", "dep:gearbox_ui"]
+# egui debug UI (`gearbox::egui`)
+egui = ["dep:gearbox_egui"]
+# An egui window showing the update and render rates
+dbg-schedules = ["egui", "gearbox_egui/dbg-schedules"]
+# Skinned mesh loading (glTF/FBX), animation and rendering (`gearbox::skeletal`)
+skeletal = ["render", "dep:gearbox_skeletal"]
+# Rapier 3D physics (`gearbox::rapier`)
+rapier = ["dep:gearbox_rapier"]
+
+[dependencies]
+gearbox_asset = { workspace = true, optional = true }
+gearbox_core.workspace = true
+gearbox_egui = { workspace = true, optional = true }
+gearbox_rapier = { workspace = true, optional = true }
+gearbox_render = { workspace = true, optional = true }
+gearbox_skeletal = { workspace = true, optional = true }
+gearbox_ui = { workspace = true, optional = true }
+
+[dev-dependencies]
+anarchy.workspace = true
+log.workspace = true
+magician-vgpu.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rfd = "0.17.2"
+
+[[example]]
+name = "basic"
+required-features = ["render"]
+
+[[example]]
+name = "egui"
+required-features = ["egui"]
+
+[[example]]
+name = "obj"
+required-features = ["render"]
+
+[[example]]
+name = "shapes"
+required-features = ["render"]
+
+[[example]]
+name = "skeletal_fbx"
+required-features = ["skeletal"]
+
+[[example]]
+name = "skeletal_gltf"
+required-features = ["skeletal"]
+
+[[example]]
+name = "skeletal_viewer"
+required-features = ["egui", "skeletal"]
+
+[[example]]
+name = "textured"
+required-features = ["render"]
+
+[[example]]
+name = "ui_basic"
+required-features = ["render", "ui"]
+
+[[example]]
+name = "ui_bundles"
+required-features = ["render", "ui"]
+
+[[example]]
+name = "ui_custom_slider"
+required-features = ["render", "ui"]
+
+[[example]]
+name = "ui_entity_widgets"
+required-features = ["render", "ui"]
+
+[[example]]
+name = "ui_layout"
+required-features = ["render", "ui"]
+
+[[example]]
+name = "ui_shapes"
+required-features = ["render", "ui"]
+
+[[example]]
+name = "ui_text_input"
+required-features = ["render", "ui"]
+
+[[example]]
+name = "ui_widgets"
+required-features = ["render", "ui"]

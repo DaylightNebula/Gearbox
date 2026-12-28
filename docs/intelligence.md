@@ -81,7 +81,7 @@ The highest priority. Without this, every visual change is a guess.
 ## 5. Make the examples dependable smoke tests
 
 - **Self-contained examples.** Every example should run from a clean checkout. `obj`
-  currently needs `examples/SM_Prop_Bonsai_01.obj`, which isn't committed because
+  currently needs `gearbox/examples/SM_Prop_Bonsai_01.obj`, which isn't committed because
   `.gitignore` excludes `*.obj`.
 - **One smoke-test command.** A script that runs every example headless for N frames
   and fails on any panic or logged error. It would have caught the texture vault crash

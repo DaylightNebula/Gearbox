@@ -6,6 +6,31 @@ A simple ECS based renderer and app framework for `Anarchy`, built on top of `wi
 > **Status: work in progress.** This project is early and little of the API is
 > set in stone. Expect breaking changes.
 
+## Crates
+
+Gearbox is a workspace of crates, each in its own folder. `gearbox` brings them together and
+re-exports each one behind a feature, so most apps only need `gearbox`:
+
+| Folder | Crate | Contains | Depends on |
+|---|---|---|---|
+| `gearbox/` | `gearbox` | re-exports, features and `DefaultPlugins` | every crate below except the editor |
+| `gearbox_core/` | `gearbox_core` | `App`, schedules, `Plugin`, `Graphics`, `Transform` | `gearbox_macros` |
+| `gearbox_core/macros/` | `gearbox_macros` | `#[plugin]` and `#[system]`, re-exported by `gearbox_core` | |
+| `gearbox_asset/` | `gearbox_asset` | asset vaults, `Handle`, textures | core |
+| `gearbox_render/` | `gearbox_render` | `Camera`, materials, meshes, shapes, the main render pass | core, asset |
+| `gearbox_ui/` | `gearbox_ui` | signed-distance-field UI and widgets | core, asset |
+| `gearbox_egui/` | `gearbox_egui` | `EguiPlugin` | core |
+| `gearbox_skeletal/` | `gearbox_skeletal` | skinned models and animation | core, asset, render |
+| `gearbox_rapier/` | `gearbox_rapier` | rapier3d physics | core |
+| `editor/` | `gearbox_editor` | `EditorPlugin` | `gearbox` |
+
+Each crate that draws something has its own shaders in `src/shaders`, and `gearbox::shaders`
+brings the Rust ones together. A shader can only use types from its own crate, so one that takes
+the camera, for example, declares `CameraInput` again as `gearbox_skeletal` does.
+
+`gearbox_editor` is built on `gearbox` rather than re-exported by it, so add it as its own
+dependency.
+
 ## What it does
 
 `gearbox` provides:
@@ -14,7 +39,8 @@ A simple ECS based renderer and app framework for `Anarchy`, built on top of `wi
   and on its own threads natively, and a render graph once per frame. Window and device
   events are sent into the ECS as `WindowEvent` and `DeviceEvent`, `UpdateDeltaTime` and
   `RenderDeltaTime` are kept up to date.
-- `Plugin`s for packaging and sharing functionality, and `EguiPlugin` for `egui` debug UI.
+- `Plugin`s for packaging and sharing functionality, `EguiPlugin` for `egui` debug UI, and
+  `DefaultPlugins` to add the renderer, UI and egui plugins at once.
 - `GearboxRenderPlugin` — an `App` plugin that adds a main render pass and
   draws every entity carrying a `Transform`, `MaterialRef`, and `MeshRef`,
   as seen through the first entity found with a `Camera` component.
@@ -41,11 +67,23 @@ must also depend on `anarchy` directly.
 
 | Feature | Enables |
 |---|---|
-| `auto-egui` | Automatically adds `EguiPlugin` when `App::new()` is called. |
-| `dbg-schedules` | Implies `auto-egui`. Adds an egui window showing the update and render FPS. |
-| `editor` | Adds `EditorPlugin`: an egui entity list and inspector for viewing and editing reflected components. |
-| `skeletal` | Adds the `skeletal` module: skinned mesh loading (glTF/GLB, and FBX on desktop) and animation. |
+| `render` (default) | The mesh renderer: cameras, materials, meshes and shapes. Implies `asset`. |
+| `ui` (default) | The `ui` module. Implies `asset`. |
+| `egui` (default) | `EguiPlugin` and the `egui` module. |
+| `asset` | Asset vaults and texture loading, without the renderer. |
+| `dbg-schedules` | Implies `egui`. `EguiPlugin` also shows a window with the update and render FPS. |
+| `skeletal` | Implies `render`. Adds the `skeletal` module: skinned mesh loading (glTF/GLB, and FBX on desktop) and animation. |
 | `rapier` | Adds the `rapier` module: rapier3d physics bodies, characters and queries. |
+
+Turn the defaults off to leave parts out, such as for an app with physics but no renderer:
+
+```toml
+gearbox = { git = "https://github.com/DaylightNebula/Gearbox.git", default-features = false, features = ["rapier"] }
+```
+
+Features only make plugins available. Add the ones an app uses with `add_plugin`, or add
+`DefaultPlugins` for `GearboxRenderPlugin`, `UIPlugin` and `EguiPlugin`, whichever are
+enabled.
 
 ## Usage
 
@@ -101,7 +139,7 @@ fn update(mut query: Query<(&'static MeshRef, &'static mut Transform)>) {
 }
 ```
 
-See `examples/basic.rs` for the full runnable version.
+See `gearbox/examples/basic.rs` for the full runnable version.
 
 ### Built-in shapes and a textured material
 
@@ -133,7 +171,7 @@ world.spawn(
 `cone_segmented`, and can combine multiple shapes into a single mesh by
 chaining calls before `build_mesh`.
 
-See `examples/shapes.rs` and `examples/textured.rs` for full runnable versions.
+See `gearbox/examples/shapes.rs` and `gearbox/examples/textured.rs` for full runnable versions.
 
 ### An egui debug window
 
@@ -162,9 +200,9 @@ fn on_render_update(egui: Res<EguiCtx>, mut test_data: ResMut<TestData>) {
 }
 ```
 
-### Editing components (`editor` feature)
+### Editing components (`gearbox_editor`)
 
-With the `editor` feature, `App::new()` adds `EditorPlugin`: an "Entities" window lists every
+Add `gearbox_editor` as a dependency and `gearbox_editor::EditorPlugin` to the app. An "Entities" window lists every
 entity, and selecting one opens an inspector for its components. It works through anarchy's
 reflection, so a component shows up once it derives `Reflect` (gearbox's `Transform` and
 `Camera` already do). Field docs become hover text, and `#[reflect(hint(min, max))]` turns a
@@ -183,7 +221,7 @@ struct Spin {
 }
 ```
 
-See `examples/editor.rs` (`cargo run --example editor --features editor`).
+See `editor/examples/editor.rs` (`cargo run -p gearbox_editor --example editor`).
 
 ### UI
 
@@ -267,7 +305,7 @@ world.spawn(
 ```
 
 See the `skeletal_gltf`, `skeletal_fbx` and `skeletal_viewer` examples. Their model files
-aren't committed: put them in `examples/skeletal_*/`, or pass one to the viewer.
+aren't committed: put them in `gearbox/examples/skeletal_*/`, or pass one to the viewer.
 
 ### Physics (`rapier` feature)
 
@@ -345,6 +383,9 @@ fn show_score(score: Res<Score>) { println!("score: {}", score.0); }
   `app.add_plugin_systems::<Self>()` in `build`.
 - **Gearbox's own plugins** are built this way, see `UIPlugin` for a larger example.
   [`docs/plugin-macros.md`](docs/plugin-macros.md) explains how the macros work.
+- **Crates that depend on `gearbox_core` instead of `gearbox`** need
+  `extern crate gearbox_core as gearbox;` in their crate root, since the generated code names
+  `::gearbox`.
 - **Not supported:** generic plugins and systems, and systems in `MainRenderPassSchedule`.
   Add those in a handwritten `build`.
 
@@ -401,7 +442,7 @@ With rustup's `wasm32-unknown-unknown` target installed (Homebrew's Rust can't b
 wasm32, so put `~/.cargo/bin` first on `PATH`), check the library, examples and tests:
 
 ```sh
-cargo check --target wasm32-unknown-unknown --all-targets --all-features
+cargo check --workspace --target wasm32-unknown-unknown --all-targets --all-features
 ```
 
 `trunk serve` builds the example named in `Trunk.toml` into `index.html`'s canvas. FBX loading
@@ -409,12 +450,14 @@ is desktop-only, so `SkeletalMeshLoadType::FBX` doesn't exist on the web.
 
 ## Running the examples
 
+Run these from the root of the repo, since the examples load their textures relative to it:
+
 ```sh
-cargo run --example egui --features auto-egui
+cargo run --example egui
 cargo run --example basic
 cargo run --example shapes
 cargo run --example textured
-cargo run --example editor --features editor
+cargo run -p gearbox_editor --example editor
 cargo run --example ui_widgets          # also ui_basic, ui_layout, ui_bundles, ui_entity_widgets, ui_custom_slider, ui_shapes, ui_text_input
 cargo run --example skeletal_viewer --features skeletal -- path/to/model.glb
 ```

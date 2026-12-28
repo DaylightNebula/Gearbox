@@ -36,7 +36,7 @@ fn update_engine_side(/* ... */) { /* ... */ }
 - **Using a plugin is unchanged.** Apps still call `add_plugin`, and handwritten `Plugin`
   impls still work.
 - **New public API:** `gearbox::plugin`, `gearbox::system` and `App::add_plugin_systems`.
-- **New dependencies:** the `macros/` crate (`gearbox_macros`) and `inventory`.
+- **New dependencies:** the `gearbox_core/macros/` crate (`gearbox_macros`) and `inventory`.
 
 ## How it works
 
@@ -56,12 +56,14 @@ constructors that the linker calls, which needed no extra setup in Node or in a 
 
 | Part | Where |
 | --- | --- |
-| Parsing and code generation | `macros/src/plugin.rs`, `macros/src/system.rs` |
-| `PluginSystem` and `add_plugin_systems` | `src/plugin.rs` |
-| Tests, native and wasm | `src/app.rs` |
+| Parsing and code generation | `gearbox_core/macros/src/plugin.rs`, `gearbox_core/macros/src/system.rs` |
+| `PluginSystem` and `add_plugin_systems` | `gearbox_core/src/plugin.rs` |
+| Tests, native and wasm | `gearbox_core/src/app.rs` |
 
-The generated code names `::gearbox`, so `src/lib.rs` has `extern crate self as gearbox` to let
-Gearbox use its own macros.
+The generated code names `::gearbox`, which is the facade crate in an app. Gearbox's own crates
+sit below the facade, so each one that uses the macros has `extern crate gearbox_core as gearbox;`
+in its `lib.rs`, and `gearbox_core` itself has `extern crate self as gearbox;`. Everything the
+generated code uses must therefore be exported by `gearbox_core`.
 
 ## Things to watch for
 
@@ -87,7 +89,7 @@ The macros don't cover everything:
 ## UI frame order
 
 The cost of this design is that a plugin's order is no longer listed in one place. That matters
-most for the UI, whose systems are spread over `src/ui/`. This is what `UIPlugin`,
+most for the UI, whose systems are spread over `gearbox_ui/src/`. This is what `UIPlugin`,
 `UiWidgetsPlugin` and `WidgetPlugin` run in the `Render` schedule. Update it when one of their
 `#[system]` attributes changes.
 

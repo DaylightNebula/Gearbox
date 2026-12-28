@@ -1,0 +1,30 @@
+[package]
+name = "gearbox_asset"
+description = "Asset vaults, reference-counted handles and texture loading for Gearbox"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gearbox_core.workspace = true
+anarchy.workspace = true
+magician-vgpu.workspace = true
+anyhow.workspace = true
+ahash.workspace = true
+derive_more.workspace = true
+getset.workspace = true
+image.workspace = true
+log.workspace = true
+mutual.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = "3.3.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.103"
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["Location", "Request", "RequestInit", "RequestMode", "Response", "Window"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster.workspace = true

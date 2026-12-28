@@ -1,0 +1,16 @@
+[package]
+name = "gearbox_rapier"
+description = "Rapier 3D physics for Gearbox"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gearbox_core.workspace = true
+anarchy.workspace = true
+bimap = "0.6.3"
+chrono = "0.4.44"
+dashmap = "6.1.0"
+getset.workspace = true
+log.workspace = true
+mutual.workspace = true
+rapier3d = { version = "0.31.0", features = ["simd-stable"] }

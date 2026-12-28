@@ -1,0 +1,16 @@
+[package]
+name = "gearbox_editor"
+description = "An egui editor for viewing and editing reflected components in a Gearbox app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anarchy.workspace = true
+egui.workspace = true
+gearbox = { workspace = true, features = ["egui"] }
+
+[dev-dependencies]
+gearbox = { workspace = true, features = ["egui", "render"] }
+
+[[example]]
+name = "editor"
