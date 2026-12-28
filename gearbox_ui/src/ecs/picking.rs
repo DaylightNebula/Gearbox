@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn finds_the_hovered_span() {
         use std::sync::Arc;
-        let font = crate::SDFFont::new(include_bytes!("../../../gearbox/examples/LiberationSans-Regular.ttf")).unwrap();
+        let font = crate::SDFFont::new(include_bytes!("../../../gearbox/assets/LiberationSans-Regular.ttf")).unwrap();
         let layout = Arc::new(font.layout("let value", 20.0, None));
         let placement = TextPlacement { layout: layout.clone(), origin: Vec2::new(10.0, 10.0), view_min: Vec2::ZERO, view_max: Vec2::splat(500.0), clip: Default::default() };
         let spans = [TextSpan::new(0..3).hover("keyword"), TextSpan::new(4..9).color(Vec4::ONE), TextSpan::new(4..6).hover("first")];

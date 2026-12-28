@@ -501,7 +501,7 @@ mod tests {
         field.press(key(NamedKey::Home), None);
         assert_eq!(field.editor.caret, 3);
         field.with(command_key(), |field| { assert_eq!(field.press(key(NamedKey::Enter), Some("\r")), KeyOutcome::Submit); });
-        let font = crate::SDFFont::new(include_bytes!("../../gearbox/examples/LiberationSans-Regular.ttf")).unwrap();
+        let font = crate::SDFFont::new(include_bytes!("../../gearbox/assets/LiberationSans-Regular.ttf")).unwrap();
         let layout = font.layout(&field.text, 20.0, None);
         field.editor.set_caret(4, false);
         let context = EditContext { modifiers: ModifiersState::empty(), multiline: true, layout: Some(&layout), clipboard: &field.clipboard };

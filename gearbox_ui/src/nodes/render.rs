@@ -1005,7 +1005,7 @@ mod tests {
 
     #[test]
     fn text_sizes_its_node() {
-        let font = Arc::new(SDFFont::new(include_bytes!("../../../gearbox/examples/LiberationSans-Regular.ttf")).unwrap());
+        let font = Arc::new(SDFFont::new(include_bytes!("../../../gearbox/assets/LiberationSans-Regular.ttf")).unwrap());
         let mut row = sized(400.0, 100.0);
         row.set_row(JustifyContent::Start, AlignItems::Start);
         let mut label = UINode::default();
@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn line_numbers_take_a_gutter_and_skip_wrapped_rows() {
-        let font = Arc::new(SDFFont::new(include_bytes!("../../../gearbox/examples/LiberationSans-Regular.ttf")).unwrap());
+        let font = Arc::new(SDFFont::new(include_bytes!("../../../gearbox/assets/LiberationSans-Regular.ttf")).unwrap());
         let content = "one two three four five six\nseven";
         let text = Text::new(font.clone(), content, Vec4::ONE, 20.0).with_wrap().with_clip().with_line_numbers();
         let gutter = text.gutter_width();

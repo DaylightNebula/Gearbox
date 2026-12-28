@@ -34,7 +34,7 @@ fn startup(
     materials: Res<MaterialVault>
 ) {
     let vault = TextureVault::current(&world, &graphics).unwrap();
-    let texture = vault.load(&world, AssetContent::LocalPath("./gearbox/examples/cobblestone.png".into()), TextureType::PNG).unwrap();
+    let texture = vault.load(&world, AssetContent::LocalPath("./gearbox/assets/cobblestone.png".into()), TextureType::PNG).unwrap();
     let material = materials.allocate(1).unwrap();
     materials.store(&world, material.clone(), Box::new(SimpleTexturedMaterial::new(texture)));
 

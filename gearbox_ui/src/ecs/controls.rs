@@ -682,7 +682,7 @@ mod tests {
     }
 
     fn font() -> std::sync::Arc<crate::SDFFont> {
-        std::sync::Arc::new(crate::SDFFont::new(include_bytes!("../../../gearbox/examples/LiberationSans-Regular.ttf")).unwrap())
+        std::sync::Arc::new(crate::SDFFont::new(include_bytes!("../../../gearbox/assets/LiberationSans-Regular.ttf")).unwrap())
     }
 
     /// Records `id`'s text as drawn at `origin`, as if laid out last frame.

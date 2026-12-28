@@ -33,8 +33,8 @@ fn startup_triangle(
     );
 
     for z in -1 .. 2 {
-        let loaded = meshes.load(&world, AssetContent::LocalPath("./gearbox/examples/skeletal_fbx/SK_Character_Alien_Male_01.fbx".into()), SkeletalMeshLoadType::FBX)
-            .and_then(|mesh| Ok((mesh, textures.load(&world, AssetContent::LocalPath("./gearbox/examples/skeletal_fbx/PolygonSciFiCity_Texture_01_A.png".into()), TextureType::PNG)?)));
+        let loaded = meshes.load(&world, AssetContent::LocalPath("./gearbox/assets/skeletal_fbx/SK_Character_Alien_Male_01.fbx".into()), SkeletalMeshLoadType::FBX)
+            .and_then(|mesh| Ok((mesh, textures.load(&world, AssetContent::LocalPath("./gearbox/assets/skeletal_fbx/PolygonSciFiCity_Texture_01_A.png".into()), TextureType::PNG)?)));
         let ((model, _, anims), texture) = match loaded {
             Ok(loaded) => loaded,
             Err(err) => return log::error!("Failed to load the alien model: {err:#}"),

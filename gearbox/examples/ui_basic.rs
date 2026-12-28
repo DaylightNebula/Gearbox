@@ -30,7 +30,7 @@ fn setup(world: World, graphics: Res<Graphics>) {
 fn build_scene(world: &World, graphics: &Graphics) -> anyhow::Result<()> {
     let test_texture = TextureVault::current(world, graphics)?.load(
         world,
-        AssetContent::Binary(Box::new(*include_bytes!("./cobblestone.png"))),
+        AssetContent::Binary(Box::new(*include_bytes!("../assets/cobblestone.png"))),
         TextureType::PNG,
     )?;
 
@@ -67,7 +67,7 @@ fn build_scene(world: &World, graphics: &Graphics) -> anyhow::Result<()> {
             .push(Camera::default())
     );
 
-    let font_bytes = include_bytes!("./LiberationSans-Regular.ttf");
+    let font_bytes = include_bytes!("../assets/LiberationSans-Regular.ttf");
     let font = Arc::new(SDFFont::new(font_bytes)?);
 
     let mut root = UINode::new("root".to_string());

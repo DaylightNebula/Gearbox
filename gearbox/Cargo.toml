@@ -5,20 +5,13 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["egui", "render", "ui"]
-# Asset vaults and texture loading, enabled by the features that need them
+default = ["egui", "asset", "render", "ui"]
 asset = ["dep:gearbox_asset"]
-# The mesh renderer: cameras, materials, meshes and shapes
 render = ["asset", "dep:gearbox_render"]
-# Signed-distance-field UI and widgets (`gearbox::ui`)
 ui = ["asset", "dep:gearbox_ui"]
-# egui debug UI (`gearbox::egui`)
 egui = ["dep:gearbox_egui"]
-# An egui window showing the update and render rates
 dbg-schedules = ["egui", "gearbox_egui/dbg-schedules"]
-# Skinned mesh loading (glTF/FBX), animation and rendering (`gearbox::skeletal`)
 skeletal = ["render", "dep:gearbox_skeletal"]
-# Rapier 3D physics (`gearbox::rapier`)
 rapier = ["dep:gearbox_rapier"]
 
 [dependencies]

@@ -29,7 +29,7 @@ fn setup(world: World) {
             .push(Transform::new(glam::Vec3::new(0.0, 0.0, 6.0), glam::Quat::IDENTITY, glam::Vec3::ONE))
             .push(Camera::default())
     );
-    let font = match SDFFont::new(include_bytes!("./LiberationSans-Regular.ttf")) {
+    let font = match SDFFont::new(include_bytes!("../assets/LiberationSans-Regular.ttf")) {
         Ok(font) => Arc::new(font),
         Err(err) => return log::error!("Failed to load the font: {err:#}"),
     };

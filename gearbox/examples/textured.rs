@@ -33,7 +33,7 @@ fn setup(
     // materials.store(world, mat_handle.clone(), Box::new(BasicMaterial::new(glam::Vec4::new(0.1, 0.8, 0.2, 1.0))));
 
     let vault = TextureVault::current(&world, &graphics).unwrap();
-    let texture_handle = AssetContent::LocalPath("./gearbox/examples/cobblestone.png".into());
+    let texture_handle = AssetContent::LocalPath("./gearbox/assets/cobblestone.png".into());
     let texture_handle = vault.load(&world, texture_handle, TextureType::PNG).unwrap();
     let mat_handle = materials.allocate(1).unwrap();
     materials.store(&world, mat_handle.clone(), Box::new(SimpleTexturedMaterial::new(texture_handle)));

@@ -29,7 +29,7 @@ struct Fonts(Arc<SDFFont>);
 struct Ids { code: EntityID, status: EntityID }
 
 fn main() -> anyhow::Result<()> {
-    let font = Arc::new(SDFFont::new(include_bytes!("./LiberationSans-Regular.ttf"))?);
+    let font = Arc::new(SDFFont::new(include_bytes!("../assets/LiberationSans-Regular.ttf"))?);
     App::new()
         .add_plugin(GearboxRenderPlugin)
         .add_plugin(UIPlugin)

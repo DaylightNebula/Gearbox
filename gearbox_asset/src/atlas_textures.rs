@@ -401,7 +401,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    const COBBLESTONE_PNG: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.png");
+    const COBBLESTONE_PNG: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.png");
 
     fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
         let start = Instant::now();

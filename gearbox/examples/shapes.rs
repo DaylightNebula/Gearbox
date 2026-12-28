@@ -17,7 +17,7 @@ fn startup_triangle(
     materials: Res<MaterialVault>
 ) {
     let vault = TextureVault::current(&world, &graphics).unwrap();
-    let texture_handle = AssetContent::LocalPath("./gearbox/examples/cobblestone.png".into());
+    let texture_handle = AssetContent::LocalPath("./gearbox/assets/cobblestone.png".into());
     let texture_handle = vault.load(&world, texture_handle, TextureType::PNG).unwrap();
     let mat_handle = materials.allocate(1).unwrap();
     materials.store(&world, mat_handle.clone(), Box::new(SimpleTexturedMaterial::new(texture_handle)));

@@ -164,7 +164,7 @@ impl TextLayout {
 mod tests {
     use super::*;
 
-    fn font() -> SDFFont { SDFFont::new(include_bytes!("../../../gearbox/examples/LiberationSans-Regular.ttf")).unwrap() }
+    fn font() -> SDFFont { SDFFont::new(include_bytes!("../../../gearbox/assets/LiberationSans-Regular.ttf")).unwrap() }
 
     #[test]
     fn breaks_lines_at_newlines() {

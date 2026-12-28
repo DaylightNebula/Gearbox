@@ -42,7 +42,7 @@ impl Asset for BindlessArrayTextureAsset {
 
 /// The encoding of texture bytes passed to [`LoadableAssetVault::load`].
 ///
-/// This selects the decoder explicitly rather than guessing from the file 
+/// This selects the decoder explicitly rather than guessing from the file
 /// signature, since some formats (e.g. TGA) have no magic bytes to sniff.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TextureType {
@@ -121,7 +121,7 @@ impl AssetVault for BindlessArrayTextureVault {
         self.0.texture_map.get(&handle.inner().0)
             .map(|a| {
                 Ref::new(
-                    (self.texture_arr.lock_ref(), a.1), 
+                    (self.texture_arr.lock_ref(), a.1),
                     |b| {
                         let a = b
                             .downcast_ref::<(RefGuard<Vec<BindlessArrayTextureAsset>>, usize)>()
@@ -234,9 +234,9 @@ impl BindableAssetVault for BindlessArrayTextureVault {
     }
 
     fn bind(
-        &self, 
-        _vgpu: &VirtualGpu, 
-        pass: &mut SinglePass, 
+        &self,
+        _vgpu: &VirtualGpu,
+        pass: &mut SinglePass,
         bind_group: u32
     ) -> anyhow::Result<()> {
         // if self.texture_arr.lock_ref().len() < 1 { bail!("No loaded textures") }
@@ -290,19 +290,19 @@ pub fn update_bindless_textures(
     if !unloaded_keys.is_empty() {
         for key in unloaded_keys.into_iter() {
             // remove from unloaded cache
-            let Some((_hash, (handle, rgba, dimensions))) = 
+            let Some((_hash, (handle, rgba, dimensions))) =
                 vault.unloaded_textures.remove(&key) else { continue };
 
             // create new texture
             let texture = StaticTexture::from_raw(
-                &*graphics, 
+                &*graphics,
                 magician_vgpu::TextureDescriptor {
                     format: wgpu::TextureFormat::Rgba8UnormSrgb,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     ..Default::default()
-                }, 
-                &rgba, 
-                dimensions.x, 
+                },
+                &rgba,
+                dimensions.x,
                 dimensions.y
             );
 
@@ -362,19 +362,19 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    const COBBLESTONE_PNG: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.png");
-    const COBBLESTONE_JPG: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.jpg");
-    const COBBLESTONE_TGA: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.tga");
-    const COBBLESTONE_BMP: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.bmp");
-    const COBBLESTONE_DDS: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.dds");
-    const COBBLESTONE_FARBFELD: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.ff");
-    const COBBLESTONE_HDR: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.hdr");
-    const COBBLESTONE_ICO: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.ico");
-    const COBBLESTONE_EXR: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.exr");
-    const COBBLESTONE_PNM: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.ppm");
-    const COBBLESTONE_QOI: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.qoi");
-    const COBBLESTONE_TIFF: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.tiff");
-    const COBBLESTONE_WEBP: &[u8] = include_bytes!("../../gearbox/examples/cobblestone.webp");
+    const COBBLESTONE_PNG: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.png");
+    const COBBLESTONE_JPG: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.jpg");
+    const COBBLESTONE_TGA: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.tga");
+    const COBBLESTONE_BMP: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.bmp");
+    const COBBLESTONE_DDS: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.dds");
+    const COBBLESTONE_FARBFELD: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.ff");
+    const COBBLESTONE_HDR: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.hdr");
+    const COBBLESTONE_ICO: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.ico");
+    const COBBLESTONE_EXR: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.exr");
+    const COBBLESTONE_PNM: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.ppm");
+    const COBBLESTONE_QOI: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.qoi");
+    const COBBLESTONE_TIFF: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.tiff");
+    const COBBLESTONE_WEBP: &[u8] = include_bytes!("../../gearbox/assets/cobblestone.webp");
 
     fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
         let start = Instant::now();
