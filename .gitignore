@@ -1,6 +1,6 @@
 shader_dbg/
 shader_out/
-/target
+target
 /dist
 *.lock
 *.obj
