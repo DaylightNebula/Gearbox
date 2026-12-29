@@ -436,6 +436,30 @@ App::new()
 GEARBOX_HEADLESS=640x480 GEARBOX_SCREENSHOT=shapes.png cargo run --example shapes
 ```
 
+## Shutting down
+
+When an app closes, it stops its update thread and asks the world's async tasks
+(`World::submit_async_task`) to finish. It waits up to 5 seconds for both, so work such as
+saving a screenshot isn't cut off, then logs a warning if anything is still running.
+
+A task that loops until the app closes should watch the world's shutdown token, otherwise it
+holds up every exit for the full 5 seconds:
+
+```rust
+let shutdown = world.shutdown_token()?;
+world.submit_async_task(|world| async move {
+    // `None` once the app is closing
+    while let Some(packet) = shutdown.run_until_cancelled(socket.recv()).await {
+        handle_packet(&world, packet);
+    }
+    socket.send_disconnect().await;
+})?;
+```
+
+Import `anarchy::AsyncTaskCreator` to use both methods. Work started with `run_async`, such
+as asset loads, isn't waited for. The web can't wait either, so tasks there are only asked to
+finish.
+
 ## Testing the web build
 
 With rustup's `wasm32-unknown-unknown` target installed (Homebrew's Rust can't build for

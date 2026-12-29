@@ -1,4 +1,4 @@
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 use web_time::Instant;
 use winit::{
@@ -134,9 +134,9 @@ impl ApplicationHandler<()> for AppWrapper {
         self.app.resume();
     }
 
+    /// Lets the update thread and async tasks finish before the app exits.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        // stops the update thread after its current pass
-        self.app.running.store(false, Ordering::Release);
+        self.app.shutdown(crate::app::SHUTDOWN_TIMEOUT);
     }
 
     fn device_event(

@@ -1,15 +1,19 @@
 //! The [`App`] builder, which runs an [`anarchy`] ECS `World` inside a `winit`/`wgpu`
 //! application with a primary update graph and a render graph.
 
-use std::{any::TypeId, collections::HashSet, path::PathBuf, sync::{Arc, atomic::AtomicBool}, time::Duration};
+use std::{any::TypeId, collections::HashSet, path::{Path, PathBuf}, sync::{Arc, atomic::AtomicBool}, time::Duration};
 
-use anarchy::{ErasedSystem, IntoSystem, Resource, SingleThreadedExecutor, SystemGraph, SystemInstruction, SystemKey, SystemMeta, World};
+use anarchy::{AsyncTaskCreator, AsyncWorldTasks, ErasedSystem, IntoSystem, Resource, SingleThreadedExecutor, SystemGraph, SystemInstruction, SystemKey, SystemMeta, World};
 use derive_more::{Deref, DerefMut};
 use magician_vgpu::{RenderFrame, glam::UVec2};
+use nebfs::VirtualFile;
 use web_time::Instant;
 use winit::{event_loop::EventLoop, window::{Window, WindowAttributes}};
 
 use crate::{DEFAULT_FIXED_TIMESTEP, DEFAULT_SCREENSHOT_FRAME, EnvOptions, ErrorLog, Frame, FrameCount, Graphics, Pacer, Plugin, RenderDeltaTime, RenderRate, Screenshots, UpdateDeltaTime, UpdateRate, save_capture};
+
+/// How long a closing app waits for its update thread and async tasks to finish.
+pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Resource holding the current size of the app's window (or headless render target), in
 /// pixels. Kept in sync automatically whenever the window is resized.
@@ -77,9 +81,14 @@ pub struct App {
     pub(crate) finished: bool,
     /// Cleared when the event loop exits, stopping the update thread.
     pub(crate) running: Arc<AtomicBool>,
+    /// The thread running the update graph, unless it runs from `render`.
+    #[cfg(not(target_arch = "wasm32"))]
+    update_thread: Option<std::thread::JoinHandle<()>>,
     added_plugins: HashSet<TypeId>,
     /// The first error from appending a system, returned by [`App::run`].
     build_error: Option<anyhow::Error>,
+    /// Screenshot paths that couldn't be used, logged by [`App::run`] once there is a logger.
+    screenshot_errors: Vec<anyhow::Error>,
     /// Whether presentation waits for the display's vertical blank.
     pub(crate) vsync: bool,
     /// Start time of the previous frame, used for [`RenderDeltaTime`].
@@ -113,8 +122,11 @@ impl App {
             fixed_timestep: None,
             finished: false,
             running: Arc::new(AtomicBool::new(true)),
+            #[cfg(not(target_arch = "wasm32"))]
+            update_thread: None,
             added_plugins: HashSet::new(),
             build_error: None,
+            screenshot_errors: Vec::new(),
             vsync: false,
             last_render: None,
             window_attributes: Window::default_attributes(),
@@ -198,12 +210,21 @@ impl App {
     }
 
     /// Save frame `frame` (1 is the first frame) to `path` as a PNG. Systems can request
-    /// screenshots too, through the [`Screenshots`] resource.
-    pub fn with_screenshot(self, frame: u64, path: impl Into<PathBuf>) -> Self {
-        if let Ok(mut screenshots) = self.world.resource_mut::<Screenshots>() {
-            screenshots.capture_at(frame, path);
-        }
+    /// screenshots too, through the [`Screenshots`] resource. If `path` can't be used,
+    /// [`App::run`] logs an error and runs without the screenshot.
+    pub fn with_screenshot(mut self, frame: u64, path: impl Into<PathBuf>) -> Self {
+        self.request_screenshot(frame, &path.into());
         return self;
+    }
+
+    /// Requests a screenshot of `frame`, or keeps the error for `run` to log if `path` is bad.
+    fn request_screenshot(&mut self, frame: u64, path: &Path) {
+        match VirtualFile::try_from(path) {
+            Ok(file) => if let Ok(mut screenshots) = self.world.resource_mut::<Screenshots>() {
+                screenshots.capture_at(frame, file);
+            },
+            Err(err) => self.screenshot_errors.push(err.context(format!("Can't save a screenshot to {path:?}")))
+        }
     }
 
     /// Add a resource to this apps world.
@@ -330,6 +351,10 @@ impl App {
     /// event loop exits, or the frame limit is reached. A headless app runs its own loop
     /// instead.
     ///
+    /// Before returning, the app asks its world's async tasks to finish, by cancelling the
+    /// token from `World::shutdown_token`, and waits up to 5 seconds for them. The web can't
+    /// wait, so tasks are only asked there.
+    ///
     /// These environment variables override the builder settings, so any app can be run
     /// headless or captured without code changes:
     ///
@@ -348,15 +373,23 @@ impl App {
     /// error from the event loop.
     pub fn run(mut self) -> anyhow::Result<()> {
         if let Some(err) = self.build_error.take() { return Err(err) }
+
+        // start logging, `try_init` as tests may run several apps in one process
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = env_logger::try_init();
+        #[cfg(target_arch = "wasm32")]
+        let _ = console_log::init_with_level(log::Level::Info);
+
+        // apply the environment, then report bad screenshot paths from it and the builder
         self.apply_env(EnvOptions::from_env()?);
+        for err in self.screenshot_errors.drain(..) { log::error!("{err:#}"); }
+
         if self.headless.is_some() && self.fixed_timestep.is_none() {
             self.fixed_timestep = Some(DEFAULT_FIXED_TIMESTEP);
         }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // `try_init`, as tests may run several apps in one process
-            let _ = env_logger::try_init();
             if let Some(size) = self.headless {
                 return self.run_headless(size);
             }
@@ -366,7 +399,6 @@ impl App {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = console_log::init_with_level(log::Level::Info);
             if self.headless.is_some() {
                 anyhow::bail!("Headless apps aren't supported on the web");
             }
@@ -399,9 +431,7 @@ impl App {
         if let Some(step) = env.fixed_timestep { self.fixed_timestep = Some(step); }
         if let Some(path) = env.screenshot {
             let frame = *self.frame_limit.get_or_insert(DEFAULT_SCREENSHOT_FRAME);
-            if let Ok(mut screenshots) = self.world.resource_mut::<Screenshots>() {
-                screenshots.capture_at(frame, path);
-            }
+            self.request_screenshot(frame, &path);
         }
     }
 
@@ -432,8 +462,46 @@ impl App {
                 Err(err) => break Err(err),
             }
         };
-        self.running.store(false, std::sync::atomic::Ordering::Release);
+        self.shutdown(SHUTDOWN_TIMEOUT);
         result
+    }
+
+    /// Stops the update thread and asks the world's async tasks to finish, then waits for both
+    /// until `timeout` runs out. The web can't block, so nothing is waited for there.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    pub(crate) fn shutdown(&self, timeout: Duration) {
+        self.running.store(false, std::sync::atomic::Ordering::Release);
+
+        #[cfg(target_arch = "wasm32")]
+        if let Ok(tasks) = self.world.resource::<AsyncWorldTasks>() { tasks.request_shutdown(); }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let deadline = Instant::now() + timeout;
+            loop {
+                // checked before the tasks, so any the last update pass submitted are counted
+                let updating = self.update_thread
+                    .as_ref()
+                    .is_some_and(|thread| !thread.is_finished());
+
+                // asked on every pass, as a late task may have only just added the resource
+                let open = self.world
+                    .resource::<AsyncWorldTasks>()
+                    .map_or(0, |tasks| {
+                        tasks.request_shutdown();
+                        tasks.open_tasks()
+                    });
+                if !updating && open == 0 { return }
+
+                // the resource is released by now, as tasks may need it to submit others
+                if Instant::now() >= deadline {
+                    if updating { log::warn!("Exiting before the update thread finished"); }
+                    if open > 0 { log::warn!("Exiting with {open} async task(s) unfinished"); }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
     }
 
     /// Move the startup and update graphs onto a thread that runs startup once, then runs
@@ -449,7 +517,7 @@ impl App {
         let running = Arc::clone(&self.running);
         let threads = self.update_threads;
 
-        std::thread::spawn(move || {
+        self.update_thread = Some(std::thread::spawn(move || {
             let mut errors = ErrorLog::default();
             errors.report("Startup", SingleThreadedExecutor::new().run(&world, &startup));
 
@@ -467,7 +535,7 @@ impl App {
                 set_delta::<UpdateDeltaTime>(&world, pacer.start_pass());
                 errors.report("Update", exec.run(&world, &update, threads, &single_pass));
             }
-        });
+        }));
     }
 
     /// Run one update pass from the render loop: every frame with a fixed time step,
@@ -568,10 +636,16 @@ impl App {
             frame.submit(&vgpu);
         } else {
             match frame.submit_and_capture(&vgpu) {
-                Ok(capture) => for path in due {
-                    match save_capture(&capture, &path) {
-                        Ok(()) => log::info!("Saved frame {frame_number} to {}", path.display()),
-                        Err(err) => log::error!("{err:#}"),
+                Ok(capture) => {
+                    let capture = Arc::new(capture);
+                    for file in due {
+                        let capture = Arc::clone(&capture);
+                        self.world().submit_async_task(|_w| async move {
+                            match save_capture(&capture, &file).await {
+                                Ok(()) => log::info!("Saved frame {frame_number} to {:?}", file),
+                                Err(err) => log::error!("{err:#}"),
+                            }
+                        })?;
                     }
                 },
                 Err(err) => log::error!("Failed to capture frame {frame_number}: {err:#}"),
@@ -694,5 +768,78 @@ mod tests {
     fn conflicting_macro_systems_are_reported() {
         let app = App::new().add_plugin(CyclePlugin);
         assert!(app.build_error.is_some());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shutdown_waits_for_tasks_to_clean_up() {
+        let app = App::new();
+        let cleaned_up = Arc::new(AtomicBool::new(false));
+
+        // the slow cleanup would be missed if shutdown didn't wait
+        let shutdown = app.world.shutdown_token().unwrap();
+        let done = Arc::clone(&cleaned_up);
+        app.world.submit_async_task(|_world| async move {
+            shutdown.cancelled().await;
+            std::thread::sleep(Duration::from_millis(100));
+            done.store(true, std::sync::atomic::Ordering::Release);
+        }).unwrap();
+
+        app.shutdown(Duration::from_secs(10));
+        assert!(cleaned_up.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shutdown_gives_up_on_tasks_that_never_finish() {
+        let app = App::new();
+        let task = app.world
+            .submit_async_task(|_world| std::future::pending::<()>())
+            .unwrap();
+
+        let start = Instant::now();
+        app.shutdown(Duration::from_millis(50));
+        assert!(start.elapsed() >= Duration::from_millis(50));
+        assert!(!task.is_finished());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shutdown_waits_for_tasks_from_the_last_update() {
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        static SAVED: AtomicBool = AtomicBool::new(false);
+
+        /// Submits a slow task at the end of a slow update pass.
+        fn submit_late(world: World) {
+            use std::sync::atomic::Ordering;
+
+            if STARTED.swap(true, Ordering::AcqRel) { return }
+            std::thread::sleep(Duration::from_millis(100));
+            world.submit_async_task(|_world| async {
+                std::thread::sleep(Duration::from_millis(100));
+                SAVED.store(true, Ordering::Release);
+            }).unwrap();
+        }
+
+        let mut app = App::new().on_update(submit_late);
+        app.spawn_update_thread();
+        while !STARTED.load(std::sync::atomic::Ordering::Acquire) { std::thread::yield_now(); }
+
+        app.shutdown(Duration::from_secs(10));
+        assert!(SAVED.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bad_screenshot_paths_are_kept_for_logging() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        // nebfs paths must be UTF-8
+        let app = App::new()
+            .with_screenshot(1, "good.png")
+            .with_screenshot(1, Path::new(OsStr::from_bytes(b"bad\xff.png")));
+        assert_eq!(app.screenshot_errors.len(), 1);
+        assert!(app.screenshot_errors[0].to_string().contains("bad"));
+        assert_eq!(app.world.resource_mut::<Screenshots>().unwrap().take_due(1).len(), 1);
     }
 }

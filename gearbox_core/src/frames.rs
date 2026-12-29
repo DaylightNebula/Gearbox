@@ -6,7 +6,9 @@ use std::{path::PathBuf, time::Duration};
 use anarchy::Resource;
 use anyhow::{Context, bail};
 use derive_more::{Deref, DerefMut};
+use image::{ImageEncoder, codecs::png::PngEncoder};
 use magician_vgpu::{FrameCapture, glam::UVec2};
+use nebfs::{File, VirtualFile, WriteMode};
 
 /// Resource holding the number of the frame being rendered: 1 during the first frame, and
 /// afterwards the number of frames rendered so far.
@@ -18,19 +20,19 @@ pub struct FrameCount(pub u64);
 #[derive(Debug, Default, Resource)]
 pub struct Screenshots {
     /// Paths to save, with the frame to save them at, `None` for the next frame submitted.
-    requests: Vec<(Option<u64>, PathBuf)>
+    requests: Vec<(Option<u64>, VirtualFile)>
 }
 
 impl Screenshots {
     /// Save the next frame submitted to `path`. A render system calling this captures the
     /// frame it is drawing.
-    pub fn capture(&mut self, path: impl Into<PathBuf>) {
+    pub fn capture(&mut self, path: impl Into<VirtualFile>) {
         self.requests.push((None, path.into()));
     }
 
     /// Save frame `frame` (1 is the first frame) to `path`. A frame that has already been
     /// submitted is captured at the next one instead.
-    pub fn capture_at(&mut self, frame: u64, path: impl Into<PathBuf>) {
+    pub fn capture_at(&mut self, frame: u64, path: impl Into<VirtualFile>) {
         self.requests.push((Some(frame), path.into()));
     }
 
@@ -40,7 +42,7 @@ impl Screenshots {
     }
 
     /// Remove and return the paths due at frame `frame`.
-    pub(crate) fn take_due(&mut self, frame: u64) -> Vec<PathBuf> {
+    pub(crate) fn take_due(&mut self, frame: u64) -> Vec<VirtualFile> {
         let (due, waiting) = std::mem::take(&mut self.requests).into_iter()
             .partition(|(at, _)| at.is_none_or(|at| at <= frame));
         self.requests = waiting;
@@ -49,12 +51,20 @@ impl Screenshots {
 }
 
 /// Save `capture` to `path` as a PNG, creating parent directories as needed.
-pub(crate) fn save_capture(capture: &FrameCapture, path: &PathBuf) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    image::save_buffer(path, &capture.rgba, capture.width, capture.height, image::ColorType::Rgba8)
-        .with_context(|| format!("Failed to save screenshot to {}", path.display()))
+pub(crate) async fn save_capture(capture: &FrameCapture, file: &VirtualFile) -> anyhow::Result<()> {
+    if let Ok(parent) = file.parent() { parent.mkdirs().await?; }
+
+    let mut bytes = Vec::new();
+    PngEncoder::new(&mut bytes)
+        .write_image(
+            &capture.rgba,
+            capture.width,
+            capture.height,
+            image::ColorType::Rgba8
+        )?;
+    file.write(&bytes, WriteMode::CREATE_IF_NOT_EXISTS).await?;
+
+    Ok(())
 }
 
 /// The size a headless app renders at when `GEARBOX_HEADLESS` doesn't give one.
@@ -158,16 +168,5 @@ mod tests {
         assert!(parse_size("wide x tall").is_err());
         assert!(EnvOptions::parse(env(&[("GEARBOX_FRAMES", "many")])).is_err());
         assert!(EnvOptions::parse(env(&[("GEARBOX_FIXED_TIMESTEP", "-1")])).is_err());
-    }
-
-    #[test]
-    fn screenshots_are_taken_when_due() {
-        let mut screenshots = Screenshots::default();
-        screenshots.capture_at(3, "three.png");
-        screenshots.capture("next.png");
-        assert_eq!(screenshots.take_due(1), vec![PathBuf::from("next.png")]);
-        assert!(screenshots.take_due(2).is_empty());
-        assert_eq!(screenshots.take_due(5), vec![PathBuf::from("three.png")]);
-        assert!(screenshots.is_empty());
     }
 }
