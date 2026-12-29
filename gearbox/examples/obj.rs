@@ -17,9 +17,9 @@ fn setup(
     meshes: Res<MeshAssetVault>,
     materials: Res<MaterialVault>
 ) {
-    let mesh = meshes.load(&world, AssetContent::LocalPath("./gearbox/assets/SM_Prop_Bonsai_01.obj".into()), MeshLoadType::OBJ).unwrap();
+    let mesh = meshes.load(&world, AssetContent::File("./gearbox/assets/SM_Prop_Bonsai_01.obj".into()), MeshLoadType::OBJ).unwrap();
     let vault = TextureVault::current(&world, &graphics).unwrap();
-    let texture_handle = AssetContent::LocalPath("./gearbox/assets/cobblestone.png".into());
+    let texture_handle = AssetContent::File("./gearbox/assets/cobblestone.png".into());
     let texture_handle = vault.load(&world, texture_handle, TextureType::PNG).unwrap();
     let mat_handle = materials.allocate(1).unwrap();
     materials.store(&world, mat_handle.clone(), Box::new(SimpleTexturedMaterial::new(texture_handle)));

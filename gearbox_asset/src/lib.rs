@@ -10,10 +10,11 @@
 // the plugin macros generate `::gearbox` paths, which are all in `gearbox_core`
 extern crate gearbox_core as gearbox;
 
-use std::path::PathBuf;
+use std::{collections::LinkedList, hash::{Hash, Hasher}, path::PathBuf};
 
 use anarchy::{Resource, World};
 use magician_vgpu::{SinglePass, VirtualGpu};
+use nebfs::{PathElement, VirtualFile};
 
 pub mod atlas_textures;
 pub mod bindless_textures;
@@ -43,51 +44,111 @@ pub trait Asset: 'static {
 ///
 /// Not every vault is required to support every variant; unsupported variants
 /// should be rejected by returning an `Err` from `load`.
-/// 
+///
 /// Beware when using raw `Binary` and `Content` variants as they will be hashed so
 /// large inpust are not suggested unless absolutely necessary.
-#[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+///
+/// Variants:
+/// * Binary: Raw, already-decoded binary content (e.g. the bytes of an image file).
+/// * Content: Textual content, such as inline source for a text-based asset format.
+/// * File: A file on any `nebfs` backend, such as `"./model.glb".into()` or
+///   `"https://example.com/model.glb".into()`.  Use `AssetContent::from(PathBuf)` for absolute
+///   local paths, which `VirtualFile`'s string parsing turns into relative ones.
+#[derive(Debug, Clone)]
 pub enum AssetContent {
-    /// Raw, already-decoded binary content (e.g. the bytes of an image file).
     Binary(Box<[u8]>),
-    /// Textual content, such as inline source for a text-based asset format.
     Content(String),
-    /// A path to the asset's content on the local filesystem.
-    LocalPath(PathBuf),
-    /// A URL to fetch the asset's content from over the network.
-    Url(String)
+    File(VirtualFile)
+}
+
+impl Hash for AssetContent {
+    /// Hashes the content by hand, since `VirtualFile` doesn't implement `Hash`.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            AssetContent::Binary(bytes) => bytes.hash(state),
+            AssetContent::Content(text) => text.hash(state),
+            AssetContent::File(file) => {
+                file.backend().hash(state);
+                file.backend_args().hash(state);
+
+                // hash each path element along with which kind of element it is
+                for element in file.path_elements() {
+                    std::mem::discriminant(element).hash(state);
+                    if let PathElement::Path(name) = element { name.hash(state); }
+                }
+            }
+        }
+    }
+}
+
+impl From<PathBuf> for AssetContent {
+    /// Uses the whole path as one element, so absolute paths keep their root.
+    fn from(path: PathBuf) -> Self {
+        let element = PathElement::Path(path.to_string_lossy().into_owned());
+        AssetContent::File(VirtualFile::new("local".to_string(), LinkedList::new(), LinkedList::from([element])))
+    }
+}
+
+/// Reads all of `file` on a shared tokio runtime, since `nebfs` needs one and asset loads are
+/// polled outside of tokio. The runtime is shared because the HTTP backend pools connections,
+/// which stop working once the runtime that opened them is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+async fn read_file(file: VirtualFile) -> anyhow::Result<Vec<u8>> {
+    use std::sync::LazyLock;
+    use nebfs::File;
+    use tokio::runtime::{Builder, Runtime};
+
+    static RUNTIME: LazyLock<std::io::Result<Runtime>> = LazyLock::new(|| {
+        Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("gearbox-asset-io")
+            .enable_all()
+            .build()
+    });
+
+    let runtime = RUNTIME
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("Failed to start the asset IO runtime: {error}"))?;
+    runtime
+        .spawn(async move { file.read(None).await })
+        .await?
 }
 
 impl AssetContent {
     /// Resolves this content into raw bytes through one uniform async pipeline.
     ///
     /// `Binary`/`Content` resolve immediately with the data they already hold;
-    /// `LocalPath`/`Url` perform blocking file/network I/O. Callers should drive
-    /// this future off the calling thread (e.g. [`gearbox_core::run_async`])
-    /// since the I/O variants block whichever thread polls them.
+    /// `File` waits on file/network I/O. Callers should drive this future off the
+    /// calling thread (e.g. [`gearbox_core::run_async`]).
+    ///
+    /// # Errors
+    /// * The file's backend isn't registered, or the file can't be read.
     pub async fn into_bytes(self) -> anyhow::Result<Box<[u8]>> {
         Ok(match self {
             AssetContent::Binary(bytes) => bytes,
             AssetContent::Content(text) => text.into_bytes().into_boxed_slice(),
             #[cfg(not(target_arch = "wasm32"))]
-            AssetContent::LocalPath(path) => std::fs::read(path)?.into_boxed_slice(),
+            AssetContent::File(file) => read_file(file).await?.into_boxed_slice(),
             #[cfg(target_arch = "wasm32")]
-            AssetContent::LocalPath(path) => {
-                let bytes = fetch_websys_bytes(path.to_str().unwrap()).await;
-                if bytes.is_ok() {
-                    bytes.unwrap().into_boxed_slice()
-                } else {
-                    anyhow::bail!("JS Value: {:?}", bytes.unwrap_err())
-                }
+            AssetContent::File(file) => {
+                // the browser has no filesystem, so local files are fetched relative to the page
+                anyhow::ensure!(file.backend() == "local", "Only local files can be loaded on wasm32");
+                let path = file
+                    .path_elements()
+                    .iter()
+                    .map(|element| match element {
+                        PathElement::CurrentDirectory => ".",
+                        PathElement::ParentDirectory => "..",
+                        PathElement::Path(name) => name.as_str()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                fetch_websys_bytes(&path)
+                    .await
+                    .map_err(|error| anyhow::anyhow!("JS error: {error:?}"))?
+                    .into_boxed_slice()
             },
-            // AssetContent::LocalPath(path) => fetch_websys_bytes(path.to_str().unwrap())
-            //     .await
-            //     .map_err(|error| anyhow::anyhow!("JS error: {:?}", error))?
-            //     .into_boxed_slice(),
-            #[cfg(not(target_arch = "wasm32"))]
-            AssetContent::Url(url) => ureq::get(&url).call()?.body_mut().read_to_vec()?.into_boxed_slice(),
-            #[cfg(target_arch = "wasm32")]
-            AssetContent::Url(_url) => anyhow::bail!("URL asset loading is not supported on wasm32"),
         })
     }
 }
@@ -205,10 +266,28 @@ mod tests {
         let path = std::env::temp_dir().join(format!("gearbox_asset_content_test_{:?}", std::thread::current().id()));
         std::fs::write(&path, b"from disk").unwrap();
 
-        let bytes = pollster::block_on(AssetContent::LocalPath(path.to_string_lossy().into_owned().into()).into_bytes()).unwrap();
+        let bytes = pollster::block_on(AssetContent::from(path.clone()).into_bytes()).unwrap();
 
         std::fs::remove_file(&path).unwrap();
         assert_eq!(&*bytes, b"from disk");
+    }
+
+    #[test]
+    fn into_bytes_missing_file_returns_an_error() {
+        let content = AssetContent::File("./does/not/exist.png".into());
+        assert!(pollster::block_on(content.into_bytes()).is_err());
+    }
+
+    #[test]
+    fn hash_matches_only_for_the_same_file() {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+
+        let hash = |path: &str| BuildHasherDefault::<DefaultHasher>::default()
+            .hash_one(AssetContent::File(path.into()));
+        assert_eq!(hash("./a/b.png"), hash("local://./a/b.png"));
+        assert_ne!(hash("./a/b.png"), hash("../a/b.png"));
+        assert_ne!(hash("./a/b.png"), hash("./a/c.png"));
+        assert_ne!(hash("http://a/b.png"), hash("https://a/b.png"));
     }
 
     #[test]
@@ -226,7 +305,7 @@ mod tests {
             stream.write_all(body).unwrap();
         });
 
-        let bytes = pollster::block_on(AssetContent::Url(format!("http://{addr}/asset")).into_bytes()).unwrap();
+        let bytes = pollster::block_on(AssetContent::File(format!("http://{addr}/asset").as_str().into()).into_bytes()).unwrap();
 
         server.join().unwrap();
         assert_eq!(&*bytes, body);

@@ -28,6 +28,7 @@ gearbox_ui = { path = "gearbox_ui" }
 # dependencies used by more than one crate
 ahash = { version = "0.8.12", default-features = false, features = ["std", "compile-time-rng"] }
 anarchy = { git = "https://github.com/DaylightNebula/Anarchy.git", branch = "master", features = ["glam"] }
+nebfs = { git = "https://github.com/DaylightNebula/nebfs", branch = "master" }
 anyhow = "1"
 bytemuck = { version = "1.25.1", features = ["derive"] }
 derive_more = "2.1.1"

@@ -154,7 +154,7 @@ let mesh = ShapeBuilder::new()
     .build_mesh(&graphics)?;
 
 let textures = TextureVault::current(&world, &graphics)?;
-let texture = textures.load(&world, AssetContent::LocalPath("./examples/cobblestone.png".into()), TextureType::PNG)?;
+let texture = textures.load(&world, AssetContent::File("./examples/cobblestone.png".into()), TextureType::PNG)?;
 let material = materials.allocate(1)?;
 materials.store(&world, material.clone(), Box::new(SimpleTexturedMaterial::new(texture)));
 
@@ -291,7 +291,7 @@ See the `ui_*` examples for more.
 mesh like any other with `MeshRef`, and play its animations with an `Animator` component:
 
 ```rust
-let (mesh, material, animations) = meshes.load(&world, AssetContent::LocalPath("model.glb".into()), SkeletalMeshLoadType::GLTF)?;
+let (mesh, material, animations) = meshes.load(&world, AssetContent::File("model.glb".into()), SkeletalMeshLoadType::GLTF)?;
 let mut animator = Animator::empty();
 animator.load_animations(animations);
 animator.play("Idle", true);

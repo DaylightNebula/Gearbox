@@ -524,7 +524,7 @@ mod tests {
         std::fs::write(&path, COBBLESTONE_PNG).unwrap();
 
         let vault = BindlessArrayTextureVault::default();
-        let handle = vault.load(&world, AssetContent::LocalPath(path.to_string_lossy().into_owned().into()), TextureType::PNG).unwrap();
+        let handle = vault.load(&world, AssetContent::from(path.clone()), TextureType::PNG).unwrap();
         let hash = handle.inner.0;
 
         let staged = wait_until(Duration::from_secs(5), || vault.unloaded_textures.contains_key(&hash));

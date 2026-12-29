@@ -35,7 +35,7 @@ fn setup(
     );
     
     let Some(path) = get_path() else { return log::error!("No path provided") };
-    let (model, material, anims) = match meshes.load(&world, AssetContent::LocalPath(path), SkeletalMeshLoadType::GLTF) {
+    let (model, material, anims) = match meshes.load(&world, AssetContent::from(path), SkeletalMeshLoadType::GLTF) {
         Ok(loaded) => loaded,
         Err(err) => return log::error!("Failed to load model: {err:#}"),
     };
@@ -73,7 +73,7 @@ fn update(
                 .set_title("Select a GLTF/GLB file")
                 .pick_file() else { return };
 
-            let Ok((mesh, _, anims)) = skvault.load(&world, AssetContent::LocalPath(path), SkeletalMeshLoadType::GLTF)
+            let Ok((mesh, _, anims)) = skvault.load(&world, AssetContent::from(path), SkeletalMeshLoadType::GLTF)
                 else { return };
             data.anim_mesh_handle_storage.push(mesh);
             for (animator, _) in models.iter_mut() {
