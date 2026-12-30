@@ -1,9 +1,9 @@
 use std::{any::TypeId, hash::{Hash, Hasher}, io::{BufReader, Cursor}, sync::Arc};
 
 use ahash::AHasher;
-use anarchy::{AsAny, EntityID, Res, Resource, SystemPin, World, pin};
+use anarchy::{AsAny, AsyncTaskCreator, EntityID, Res, Resource, SystemPin, World, pin};
 use anyhow::Context;
-use gearbox_core::{Graphics, plugin, run_async, system};
+use gearbox_core::{Graphics, plugin, system};
 use derive_more::{Deref, DerefMut};
 use mutual::{CowData, DashMap, RefCowData};
 
@@ -129,7 +129,7 @@ impl LoadableAssetVault for MeshAssetVault {
     type LoadType = MeshLoadType;
     type LoadResult = Handle<MeshAsset>;
 
-    fn load(&self, _world: &World, content: AssetContent, ty: MeshLoadType) -> anyhow::Result<Self::LoadResult> {
+    fn load(&self, world: &World, content: AssetContent, ty: MeshLoadType) -> anyhow::Result<Self::LoadResult> {
         // compute content hash
         let mut hasher = AHasher::default();
         content.hash(&mut hasher);
@@ -155,7 +155,7 @@ impl LoadableAssetVault for MeshAssetVault {
         // moved into `unloaded_meshes` once ready; `finalize_mesh_loads` picks it up to
         // do the (render-thread-only) GPU buffer upload
         let inner = Arc::clone(&self.0);
-        run_async(async move {
+        world.submit_async_task(|_w| async move {
             let result = async {
                 let bytes = content.into_bytes().await?;
                 match ty {
@@ -176,7 +176,7 @@ impl LoadableAssetVault for MeshAssetVault {
                 }
                 Err(err) => eprintln!("Failed to load mesh: {err}"),
             }
-        });
+        })?;
 
         Ok(handle)
     }

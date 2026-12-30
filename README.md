@@ -456,9 +456,7 @@ world.submit_async_task(|world| async move {
 })?;
 ```
 
-Import `anarchy::AsyncTaskCreator` to use both methods. Work started with `run_async`, such
-as asset loads, isn't waited for. The web can't wait either, so tasks there are only asked to
-finish.
+Import `anarchy::AsyncTaskCreator` to use both methods. The web can't wait either, so tasks there are only asked to finish.
 
 ## Testing the web build
 

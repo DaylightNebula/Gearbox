@@ -576,13 +576,6 @@ impl App {
     /// [`Graphics`] doesn't exist yet or the surface can't be drawn to (e.g. the window is
     /// hidden), in which case nothing has requested the next redraw.
     pub(crate) fn render(&mut self) -> anyhow::Result<bool> {
-        // with a fixed time step, background loads finish before the frame that can use
-        // them, so every run sees each asset arrive on the same frame
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.fixed_timestep.is_some() {
-            crate::wait_for_async_tasks();
-        }
-
         // a fixed time step updates only on frames that render, so frame N always follows
         // N updates; otherwise updates keep their own pace while frames can't render
         if self.update_in_render() && self.fixed_timestep.is_none() {

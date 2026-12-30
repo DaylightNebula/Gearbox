@@ -4,9 +4,9 @@
 use std::{hash::{Hash, Hasher}, marker::PhantomData, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 
 use ahash::AHasher;
-use anarchy::{Res, Resource, SystemPin, World, pin};
+use anarchy::{AsyncTaskCreator, Res, Resource, SystemPin, World, pin};
 use anyhow::bail;
-use gearbox_core::{Graphics, plugin, run_async, system};
+use gearbox_core::{Graphics, plugin, system};
 use getset::Getters;
 use derive_more::{Deref, DerefMut};
 use image::{GenericImageView, ImageBuffer, Rgba};
@@ -137,7 +137,7 @@ impl LoadableAssetVault for BindlessArrayTextureVault {
     type LoadType = TextureType;
     type LoadResult = Handle<Self::Asset>;
 
-    fn load(&self, _world: &World, content: AssetContent, ty: TextureType) -> anyhow::Result<Handle<Self::Asset>> {
+    fn load(&self, world: &World, content: AssetContent, ty: TextureType) -> anyhow::Result<Handle<Self::Asset>> {
         // compute content hash
         let mut hasher = AHasher::default();
         content.hash(&mut hasher);
@@ -163,7 +163,7 @@ impl LoadableAssetVault for BindlessArrayTextureVault {
         // the actual bytes are fetched/decoded off-thread and moved into `unloaded_textures`
         // once ready, where `update_bindless_textures` picks them up to do the (sync) GPU upload
         let inner = Arc::clone(&self.0);
-        run_async(async move {
+        world.submit_async_task(|_w| async move {
             let result = async {
                 let bytes = content.into_bytes().await?;
                 // formats like TGA have no magic-byte signature, so the format must be
@@ -200,7 +200,7 @@ impl LoadableAssetVault for BindlessArrayTextureVault {
                 }
                 Err(err) => eprintln!("Failed to load bindless texture: {err}"),
             }
-        });
+        })?;
 
         Ok(handle)
     }

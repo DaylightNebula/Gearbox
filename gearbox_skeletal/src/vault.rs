@@ -1,12 +1,12 @@
 use std::{hash::{Hash, Hasher}, path::PathBuf, sync::Arc};
 
 use ahash::AHasher;
-use anarchy::{Res, Resource, SystemPin, World, pin};
+use anarchy::{AsyncTaskCreator, Res, Resource, SystemPin, World, pin};
 use anyhow::Context;
 use derive_more::{Deref, DerefMut};
 use gltf::Gltf;
 use mutual::{CowData, DashMap, RefCowData};
-use gearbox_core::{Graphics, glam::Vec4, plugin, run_async, system};
+use gearbox_core::{Graphics, glam::Vec4, plugin, system};
 use gearbox_asset::{AssetContent, AssetVault, Handle, LazyAssetVault, LoadableAssetVault};
 use gearbox_render::{BasicMaterial, Material, MaterialVault, MeshAssetVault};
 
@@ -73,7 +73,7 @@ impl SkeletalMeshVault {
     // pub fn load_raw(&self, hash: u64, asset: SkeletalMesh) -> SkeletalMeshHandle {
     //     let handle = Handle::new((hash, Arc::clone(&self.0)));
     //     // let material: HotSwapMaterial = CowData::new(Box::new(asset.material.unwrap_or(|| BasicMaterial::new(Vec4::ONE))));
-    //     // let material: HotSwapMaterial = 
+    //     // let material: HotSwapMaterial =
     //     //     if let Some(mat) = &asset.material { CowData::new(Box::new(mat.clone())) }
     //     //     else { CowData::new(Box::new(BasicMaterial::new(Vec4::ONE))) };
     //     let handle = SkeletalMeshHandle::new(handle, material);
@@ -144,11 +144,11 @@ impl LoadableAssetVault for SkeletalMeshVault {
         // start load
         let inner = Arc::clone(&self.0);
         let handle2 = (handle.clone(), material.clone(), animations.clone());
-        run_async(async move {
+        world.submit_async_task(|_w| async move {
             let bytes = content.into_bytes()
                 .await
                 .expect("Failed to read skeletal mesh content");
-            
+
             match ty {
                 SkeletalMeshLoadType::GLTF => {
                     let gltf = Gltf::from_slice(&bytes)
@@ -166,7 +166,7 @@ impl LoadableAssetVault for SkeletalMeshVault {
             }
 
             inner.preload.remove(&hash);
-        });
+        })?;
 
         Ok((handle, material, animations))
     }

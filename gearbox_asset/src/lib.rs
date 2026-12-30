@@ -14,7 +14,7 @@ use std::{collections::LinkedList, hash::{Hash, Hasher}, path::PathBuf};
 
 use anarchy::{Resource, World};
 use magician_vgpu::{SinglePass, VirtualGpu};
-use nebfs::{PathElement, VirtualFile};
+use nebfs::{File, PathElement, VirtualFile};
 
 pub mod atlas_textures;
 pub mod bindless_textures;
@@ -90,31 +90,6 @@ impl From<PathBuf> for AssetContent {
     }
 }
 
-/// Reads all of `file` on a shared tokio runtime, since `nebfs` needs one and asset loads are
-/// polled outside of tokio. The runtime is shared because the HTTP backend pools connections,
-/// which stop working once the runtime that opened them is dropped.
-#[cfg(not(target_arch = "wasm32"))]
-async fn read_file(file: VirtualFile) -> anyhow::Result<Vec<u8>> {
-    use std::sync::LazyLock;
-    use nebfs::File;
-    use tokio::runtime::{Builder, Runtime};
-
-    static RUNTIME: LazyLock<std::io::Result<Runtime>> = LazyLock::new(|| {
-        Builder::new_multi_thread()
-            .worker_threads(1)
-            .thread_name("gearbox-asset-io")
-            .enable_all()
-            .build()
-    });
-
-    let runtime = RUNTIME
-        .as_ref()
-        .map_err(|error| anyhow::anyhow!("Failed to start the asset IO runtime: {error}"))?;
-    runtime
-        .spawn(async move { file.read(None).await })
-        .await?
-}
-
 impl AssetContent {
     /// Resolves this content into raw bytes through one uniform async pipeline.
     ///
@@ -128,59 +103,9 @@ impl AssetContent {
         Ok(match self {
             AssetContent::Binary(bytes) => bytes,
             AssetContent::Content(text) => text.into_bytes().into_boxed_slice(),
-            #[cfg(not(target_arch = "wasm32"))]
-            AssetContent::File(file) => read_file(file).await?.into_boxed_slice(),
-            #[cfg(target_arch = "wasm32")]
-            AssetContent::File(file) => {
-                // the browser has no filesystem, so local files are fetched relative to the page
-                anyhow::ensure!(file.backend() == "local", "Only local files can be loaded on wasm32");
-                let path = file
-                    .path_elements()
-                    .iter()
-                    .map(|element| match element {
-                        PathElement::CurrentDirectory => ".",
-                        PathElement::ParentDirectory => "..",
-                        PathElement::Path(name) => name.as_str()
-                    })
-                    .collect::<Vec<_>>()
-                    .join("/");
-                fetch_websys_bytes(&path)
-                    .await
-                    .map_err(|error| anyhow::anyhow!("JS error: {error:?}"))?
-                    .into_boxed_slice()
-            },
+            AssetContent::File(file) => file.read(None).await?.into_boxed_slice()
         })
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn resolve_relative(relative: &str) -> String {
-    let location = web_sys::window().unwrap().location();
-    let origin = location.origin().unwrap();      // "http://localhost:8080"
-    let pathname = location.pathname().unwrap();   // "/test"
-    let base = pathname.trim_end_matches('/');     // "/test"
-    format!("{origin}{base}/{relative}")           // "http://localhost:8080/test/texture/1.png"
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn fetch_websys_bytes(relative_path: &str) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-    use web_sys::{Request, RequestInit, RequestMode, Response};
-
-    let url = resolve_relative(relative_path);
-
-    let opts = RequestInit::new();
-    opts.set_method("GET");
-    opts.set_mode(RequestMode::Cors);
-
-    let request = Request::new_with_str_and_init(&url, &opts)?;
-    let win = web_sys::window().unwrap();
-    let resp_value = JsFuture::from(win.fetch_with_request(&request)).await?;
-    let resp: Response = resp_value.dyn_into()?;
-
-    let buf = JsFuture::from(resp.array_buffer()?).await?;
-    Ok(js_sys::Uint8Array::new(&buf).to_vec())
 }
 
 /// An ECS [`Resource`] that owns and manages the lifecycle of a single [`Asset`] type.
