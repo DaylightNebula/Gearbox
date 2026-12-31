@@ -1,14 +1,14 @@
 use std::{any::TypeId, hash::{Hash, Hasher}, io::{BufReader, Cursor}, sync::Arc};
 
 use ahash::AHasher;
-use anarchy::{AsAny, AsyncTaskCreator, EntityID, Res, Resource, SystemPin, World, pin};
+use anarchy::{AsAny, EntityID, Res, Resource, SystemPin, World, pin};
 use anyhow::Context;
-use gearbox_core::{Graphics, plugin, system};
+use gearbox_core::{Graphics, plugin, submit_load, system};
 use derive_more::{Deref, DerefMut};
 use mutual::{CowData, DashMap, RefCowData};
 
 use gearbox_core::glam::{Vec2, Vec3};
-use gearbox_asset::{Asset, AssetContent, AssetVault, Handle, LoadableAssetVault};
+use gearbox_asset::{Asset, AssetContent, AssetVault, Handle, HandleKey, LoadableAssetVault, run_blocking};
 use crate::{BasicMesh, Mesh, ShapeMeshData};
 
 #[plugin(resources(MeshAssetVault::default()))]
@@ -24,7 +24,10 @@ impl Asset for MeshAsset {
     fn unload_threshold() -> usize { 2 }
 
     fn unload(tracker: &Self::HandleTracker) {
-        tracker.1.remove(tracker.0);
+        let key = HandleKey::of(tracker);
+        tracker.1.pending_loads.remove_if(&tracker.0, |_, handle| HandleKey::of(handle.inner()) == key);
+        tracker.1.unloaded_meshes.remove_if(&tracker.0, |_, entry| HandleKey::of(entry.0.inner()) == key);
+        tracker.1.mesh.remove_if(&tracker.0, |_, entry| HandleKey::of(entry.0.inner()) == key);
     }
 }
 
@@ -76,6 +79,7 @@ impl MeshAssetVault {
 }
 
 impl MeshAssetVaultInner {
+    /// Removes the mesh with this hash, whichever handle loaded it.
     pub fn remove(&self, hash: u64) -> Option<(u64, (Handle<MeshAsset>, CowData<MeshAsset>))> {
         self.pending_loads.remove(&hash);
         self.unloaded_meshes.remove(&hash);
@@ -155,12 +159,12 @@ impl LoadableAssetVault for MeshAssetVault {
         // moved into `unloaded_meshes` once ready; `finalize_mesh_loads` picks it up to
         // do the (render-thread-only) GPU buffer upload
         let inner = Arc::clone(&self.0);
-        world.submit_async_task(|_w| async move {
+        submit_load(world, async move {
             let result = async {
                 let bytes = content.into_bytes().await?;
-                match ty {
+                run_blocking(move || match ty {
                     MeshLoadType::OBJ => parse_obj(&bytes),
-                }
+                }).await
             }.await;
 
             // `remove` moves the handle out in one step rather than `get` (holding a read
@@ -174,7 +178,7 @@ impl LoadableAssetVault for MeshAssetVault {
                 Ok(mesh_data) => {
                     inner.unloaded_meshes.insert(hash, (staged_handle, mesh_data));
                 }
-                Err(err) => eprintln!("Failed to load mesh: {err}"),
+                Err(err) => eprintln!("Failed to load mesh: {err:#}"),
             }
         })?;
 
@@ -270,5 +274,29 @@ f 1/1/1 2/2/1 3/3/1
         assert!(wait_until(Duration::from_secs(5), || vault.unloaded_meshes.contains_key(&hash)));
         let staged = vault.unloaded_meshes.get(&hash).unwrap();
         assert_eq!(staged.1.vertices.len(), 3);
+    }
+
+    #[test]
+    fn dropping_a_failed_handle_keeps_the_retry() {
+        let world = World::default();
+        let vault = MeshAssetVault::default();
+        let path = std::env::temp_dir().join(format!("gearbox_mesh_retry_{}.obj", std::process::id()));
+        let load = || vault.load(&world, path.clone().into(), MeshLoadType::OBJ).unwrap();
+
+        // the first load fails, as there is no file yet
+        let _ = std::fs::remove_file(&path);
+        let failed = load();
+        assert!(wait_until(Duration::from_secs(5), || vault.pending_loads.is_empty()));
+        std::fs::write(&path, TRIANGLE_OBJ).unwrap();
+        let retry = load();
+        let hash = retry.inner().0;
+        assert!(wait_until(Duration::from_secs(5), || vault.unloaded_meshes.contains_key(&hash)));
+        std::fs::remove_file(&path).unwrap();
+
+        // only the handle that owns the mesh unloads it
+        drop(failed);
+        assert!(vault.unloaded_meshes.contains_key(&hash));
+        drop(retry);
+        assert!(!vault.unloaded_meshes.contains_key(&hash));
     }
 }

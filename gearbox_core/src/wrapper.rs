@@ -92,15 +92,20 @@ impl ApplicationHandler<()> for AppWrapper {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // If we are not on web we can use pollster to
-            // await the window creation
-            // self.state = Some(pollster::block_on(State::new(window)).unwrap());
-
             use crate::{Frame, Graphics};
             use magician_vgpu::VirtualGpu;
 
             let size = window.inner_size();
-            let mut vgpu = pollster::block_on(VirtualGpu::new(window));
+
+            // native can wait for the GPU here, on the app's runtime
+            let mut vgpu = match self.app.block_on(VirtualGpu::new(window)) {
+                Ok(vgpu) => vgpu,
+                Err(err) => {
+                    log::error!("Failed to start the GPU: {err:#}");
+                    event_loop.exit();
+                    return;
+                }
+            };
             vgpu.config_mut().present_mode = self.present_mode();
             self.app.world.insert_resource(Graphics(vgpu));
             self.app.world.insert_resource(Frame::default());

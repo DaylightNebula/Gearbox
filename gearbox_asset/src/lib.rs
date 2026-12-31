@@ -13,6 +13,8 @@ extern crate gearbox_core as gearbox;
 use std::{collections::LinkedList, hash::{Hash, Hasher}, path::PathBuf};
 
 use anarchy::{Resource, World};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
 use magician_vgpu::{SinglePass, VirtualGpu};
 use nebfs::{File, PathElement, VirtualFile};
 
@@ -37,6 +39,9 @@ pub trait Asset: 'static {
     type HandleTracker: Send + Sync + 'static;
 
     fn unload_threshold() -> usize;
+    /// Removes the asset from its vault, called when a handle's count drops to the threshold.
+    /// A newer load of the same content may have replaced the handle's asset, so check with
+    /// [`HandleKey`] that the handle still owns what is removed.
     fn unload(tracker: &Self::HandleTracker);
 }
 
@@ -94,8 +99,8 @@ impl AssetContent {
     /// Resolves this content into raw bytes through one uniform async pipeline.
     ///
     /// `Binary`/`Content` resolve immediately with the data they already hold;
-    /// `File` waits on file/network I/O. Callers should drive this future off the
-    /// calling thread (e.g. [`gearbox_core::run_async`]).
+    /// `File` waits on file/network I/O, so natively this must run on a tokio runtime, such as
+    /// in [`gearbox_core::submit_load`].
     ///
     /// # Errors
     /// * The file's backend isn't registered, or the file can't be read.
@@ -106,6 +111,34 @@ impl AssetContent {
             AssetContent::File(file) => file.read(None).await?.into_boxed_slice()
         })
     }
+}
+
+/// Runs slow, non-async work such as decoding an asset, without holding up other async tasks.
+///
+/// Natively `work` runs on one of tokio's blocking threads, so this must be awaited in a task
+/// from `World::submit_async_task` or other code on a tokio runtime. It can't be cancelled once
+/// it starts. The web has no other threads, so `work` runs right away there.
+///
+/// # Parameters
+/// * work: The function to run.
+///
+/// # Errors
+/// * `work` returns an error.
+/// * `work` panics, or the runtime stops before it starts (native only).
+///
+/// # Panics
+/// * Natively, if awaited outside of a tokio runtime.
+pub async fn run_blocking<F, T>(work: F) -> anyhow::Result<T>
+    where F: FnOnce() -> anyhow::Result<T> + Send + 'static,
+          T: Send + 'static
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    return tokio::task::spawn_blocking(work)
+        .await
+        .context("Blocking work panicked or was cancelled")?;
+
+    #[cfg(target_arch = "wasm32")]
+    return work();
 }
 
 /// An ECS [`Resource`] that owns and manages the lifecycle of a single [`Asset`] type.
@@ -167,22 +200,31 @@ pub trait LoadRawAssetVault: AssetVault {
     fn load_raw(&self, world: &World, input: Self::LoadRawInput) -> anyhow::Result<Self::LoadRawResult>;
 }
 
-// these use pollster, the filesystem and a TCP server, none of which exist on wasm32
+// these use a tokio runtime, the filesystem and a TCP server, none of which exist on wasm32
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use anarchy::{AsyncTaskCreator, AsyncWorldTasks};
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
+    /// Runs `future` to completion on a tokio runtime, which `nebfs` needs for its file and
+    /// network I/O.
+    fn block_on<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(future)
+    }
+
     #[test]
     fn into_bytes_binary_returns_bytes_unchanged() {
-        let bytes = pollster::block_on(AssetContent::Binary(Box::new([1, 2, 3])).into_bytes()).unwrap();
+        let bytes = block_on(AssetContent::Binary(Box::new([1, 2, 3])).into_bytes()).unwrap();
         assert_eq!(&*bytes, &[1, 2, 3]);
     }
 
     #[test]
     fn into_bytes_content_returns_utf8_bytes() {
-        let bytes = pollster::block_on(AssetContent::Content("hello".to_string()).into_bytes()).unwrap();
+        let bytes = block_on(AssetContent::Content("hello".to_string()).into_bytes()).unwrap();
         assert_eq!(&*bytes, b"hello");
     }
 
@@ -191,7 +233,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("gearbox_asset_content_test_{:?}", std::thread::current().id()));
         std::fs::write(&path, b"from disk").unwrap();
 
-        let bytes = pollster::block_on(AssetContent::from(path.clone()).into_bytes()).unwrap();
+        let bytes = block_on(AssetContent::from(path.clone()).into_bytes()).unwrap();
 
         std::fs::remove_file(&path).unwrap();
         assert_eq!(&*bytes, b"from disk");
@@ -200,7 +242,42 @@ mod tests {
     #[test]
     fn into_bytes_missing_file_returns_an_error() {
         let content = AssetContent::File("./does/not/exist.png".into());
-        assert!(pollster::block_on(content.into_bytes()).is_err());
+        assert!(block_on(content.into_bytes()).is_err());
+    }
+
+    #[test]
+    fn run_blocking_returns_panics_as_errors() {
+        assert_eq!(block_on(run_blocking(|| Ok(3))).unwrap(), 3);
+        assert!(block_on(run_blocking::<_, ()>(|| anyhow::bail!("failed"))).is_err());
+        assert!(block_on(run_blocking::<_, ()>(|| panic!("a decoder panicked"))).is_err());
+    }
+
+    #[test]
+    fn run_blocking_leaves_async_threads_free() {
+        use std::{sync::mpsc, time::Duration};
+
+        let world = World::default();
+        world.insert_resource(AsyncWorldTasks::new(2).unwrap());
+
+        // as much blocking work as there are async threads, all of it running
+        let (started, wait_for_start) = mpsc::channel();
+        let releases: Vec<_> = (0..2).map(|_| {
+            let (release, wait_for_release) = mpsc::channel::<()>();
+            let started = started.clone();
+            world.submit_async_task(|_world| run_blocking(move || {
+                started.send(())?;
+                Ok(wait_for_release.recv()?)
+            })).unwrap();
+            release
+        }).collect();
+        for _ in 0..2 { wait_for_start.recv_timeout(Duration::from_secs(5)).unwrap(); }
+
+        // another task still gets to run
+        let (ran, wait_for_run) = mpsc::channel();
+        world.submit_async_task(|_world| async move { ran.send(()).unwrap() }).unwrap();
+        let result = wait_for_run.recv_timeout(Duration::from_secs(5));
+        for release in releases { release.send(()).unwrap(); }
+        result.unwrap();
     }
 
     #[test]
@@ -230,7 +307,7 @@ mod tests {
             stream.write_all(body).unwrap();
         });
 
-        let bytes = pollster::block_on(AssetContent::File(format!("http://{addr}/asset").as_str().into()).into_bytes()).unwrap();
+        let bytes = block_on(AssetContent::File(format!("http://{addr}/asset").as_str().into()).into_bytes()).unwrap();
 
         server.join().unwrap();
         assert_eq!(&*bytes, body);

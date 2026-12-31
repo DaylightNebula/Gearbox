@@ -1,13 +1,13 @@
 use std::{hash::{Hash, Hasher}, path::PathBuf, sync::Arc};
 
 use ahash::AHasher;
-use anarchy::{AsyncTaskCreator, Res, Resource, SystemPin, World, pin};
+use anarchy::{Res, Resource, SystemPin, World, pin};
 use anyhow::Context;
 use derive_more::{Deref, DerefMut};
 use gltf::Gltf;
 use mutual::{CowData, DashMap, RefCowData};
-use gearbox_core::{Graphics, glam::Vec4, plugin, system};
-use gearbox_asset::{AssetContent, AssetVault, Handle, LazyAssetVault, LoadableAssetVault};
+use gearbox_core::{Graphics, glam::Vec4, plugin, submit_load, system};
+use gearbox_asset::{AssetContent, AssetVault, Handle, HandleKey, LazyAssetVault, LoadableAssetVault, run_blocking};
 use gearbox_render::{BasicMaterial, Material, MaterialVault, MeshAssetVault};
 
 use crate::{AnimationSet, AnimationVault, MAX_SKELETAL_BONES, SkeletalMesh, SkeletalMeshHandle, loader};
@@ -24,6 +24,17 @@ pub enum SkeletalMeshLoadType {
     GLTF,
     #[cfg(not(target_arch = "wasm32"))]
     FBX
+}
+
+/// A model file that has been parsed, but has no GPU resources yet.
+///
+/// Variants:
+/// * Gltf: A glTF or GLB file
+/// * Fbx: An FBX file (native only)
+enum ParsedScene {
+    Gltf(Box<Gltf>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Fbx(ufbx::SceneRoot)
 }
 
 /// Resource that loads and caches `SkeletalMesh`es, deduplicated by content hash.
@@ -43,7 +54,8 @@ impl std::fmt::Debug for SkeletalMeshVault {
 /// bytes are parsed (off the render thread) into `inprogress_gltf` or
 /// `inprogress_fbx`; `load_inprogress` then converts that parsed scene into GPU
 /// resources on the render thread and moves the result into `mesh`, the final
-/// cache queried by `get`/`has`. A hash only ever lives in one map at a time.
+/// cache queried by `get`/`has`. A hash only ever lives in one map at a time. If reading or
+/// parsing fails, the error is logged and the hash is dropped, so loading it again retries.
 #[derive(Default)]
 pub struct SkeletalMeshVaultInner {
     pub mesh: DashMap<u64, ((SkeletalMeshHandle, Handle<Box<dyn Material>>, Handle<AnimationSet>), CowData<SkeletalMesh>)>,
@@ -83,8 +95,18 @@ impl SkeletalMeshVault {
 }
 
 impl SkeletalMeshVaultInner {
-    /// Drop a fully-loaded mesh from the cache. Called by `SkeletalMesh::unload`
-    /// once its handle's reference count drops to the unload threshold.
+    /// Drop the mesh the handle with `key` loaded, at whatever stage it is. Called by
+    /// `SkeletalMesh::unload` once its handle's reference count drops to the unload threshold.
+    pub(crate) fn remove_owned(&self, hash: u64, key: HandleKey) {
+        let owned = |handle: &SkeletalMeshHandle| HandleKey::of(handle.handle().inner()) == key;
+        self.preload.remove_if(&hash, |_, entry| owned(&entry.0));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.inprogress_fbx.remove_if(&hash, |_, entry| owned(&entry.0.0));
+        self.inprogress_gltf.remove_if(&hash, |_, entry| owned(&entry.0.0));
+        self.mesh.remove_if(&hash, |_, entry| owned(&entry.0.0));
+    }
+
+    /// Drop the mesh with this hash from the cache, whichever handle loaded it.
     pub fn remove(&self, hash: u64) {
         self.preload.remove(&hash);
         #[cfg(not(target_arch = "wasm32"))]
@@ -144,27 +166,33 @@ impl LoadableAssetVault for SkeletalMeshVault {
         // start load
         let inner = Arc::clone(&self.0);
         let handle2 = (handle.clone(), material.clone(), animations.clone());
-        world.submit_async_task(|_w| async move {
-            let bytes = content.into_bytes()
-                .await
-                .expect("Failed to read skeletal mesh content");
+        submit_load(world, async move {
+            let result = async {
+                let bytes = content.into_bytes()
+                    .await
+                    .context("Failed to read the file")?;
 
-            match ty {
-                SkeletalMeshLoadType::GLTF => {
-                    let gltf = Gltf::from_slice(&bytes)
-                        .expect("Failed to read gltf from bytes");
-                    inner.inprogress_gltf.insert(hash, (handle2, gltf));
-                },
+                run_blocking(move || match ty {
+                    SkeletalMeshLoadType::GLTF => Gltf::from_slice(&bytes)
+                        .map(|gltf| ParsedScene::Gltf(Box::new(gltf)))
+                        .context("Failed to parse the glTF"),
 
+                    #[cfg(not(target_arch = "wasm32"))]
+                    SkeletalMeshLoadType::FBX => ufbx::load_memory(&bytes, loader::fbx::load_opts())
+                        .map(ParsedScene::Fbx)
+                        .map_err(|e| anyhow::anyhow!("Failed to parse the FBX: {}", e.description)),
+                }).await
+            }.await;
+
+            // hand the scene to `load_inprogress`
+            match result {
+                Ok(ParsedScene::Gltf(gltf)) => { inner.inprogress_gltf.insert(hash, (handle2, *gltf)); }
                 #[cfg(not(target_arch = "wasm32"))]
-                SkeletalMeshLoadType::FBX => {
-                    let fbx = ufbx::load_memory(&bytes, loader::fbx::load_opts())
-                        .map_err(|e| anyhow::anyhow!("Failed to load fbx: {}", e.description))
-                        .expect("Failed to load FBX");
-                    inner.inprogress_fbx.insert(hash, (handle2, fbx));
-                },
+                Ok(ParsedScene::Fbx(fbx)) => { inner.inprogress_fbx.insert(hash, (handle2, fbx)); }
+                Err(err) => log::error!("Failed to load skeletal mesh: {err:#}"),
             }
 
+            // removed even if the load failed, so it doesn't stay pending forever
             inner.preload.remove(&hash);
         })?;
 
@@ -234,5 +262,82 @@ pub fn load_inprogress(
         }
 
         vault.inprogress_fbx.remove(&hash);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Makes a world with the vaults that skeletal meshes store their parts in.
+    fn world() -> World {
+        let world = World::default();
+        world.insert_resource(MaterialVault::default());
+        world.insert_resource(AnimationVault::default());
+        world
+    }
+
+    /// Waits for every load to be read and parsed, or to fail.
+    fn wait_for_loads(vault: &SkeletalMeshVault) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !vault.preload.is_empty() {
+            assert!(Instant::now() < deadline, "a load is still pending");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn valid_gltf_is_parsed_in_the_background() {
+        let (world, vault) = (world(), SkeletalMeshVault::default());
+        let content = AssetContent::Content(r#"{"asset":{"version":"2.0"}}"#.to_string());
+        let _handles = vault.load(&world, content, SkeletalMeshLoadType::GLTF).unwrap();
+
+        wait_for_loads(&vault);
+        assert_eq!(vault.inprogress_gltf.len(), 1);
+    }
+
+    #[test]
+    fn bad_files_stop_pending_and_can_be_loaded_again() {
+        let (world, vault) = (world(), SkeletalMeshVault::default());
+        let corrupt = || AssetContent::Content("not a model".to_string());
+        let missing = || AssetContent::File("./does/not/exist.glb".into());
+
+        // twice, as a failed load shouldn't get in the way of the next
+        for _ in 0..2 {
+            for (content, ty) in [
+                (corrupt(), SkeletalMeshLoadType::GLTF),
+                (corrupt(), SkeletalMeshLoadType::FBX),
+                (missing(), SkeletalMeshLoadType::GLTF)
+            ] {
+                let _handles = vault.load(&world, content, ty).unwrap();
+                wait_for_loads(&vault);
+            }
+        }
+        assert!(vault.inprogress_gltf.is_empty() && vault.inprogress_fbx.is_empty());
+    }
+
+    #[test]
+    fn dropping_failed_handles_keeps_the_retry() {
+        let (world, vault) = (world(), SkeletalMeshVault::default());
+        let path = std::env::temp_dir().join(format!("gearbox_skeletal_retry_{}.gltf", std::process::id()));
+        let load = || vault.load(&world, path.clone().into(), SkeletalMeshLoadType::GLTF).unwrap();
+
+        // the first load fails, as there is no file yet
+        let _ = std::fs::remove_file(&path);
+        let failed = load();
+        wait_for_loads(&vault);
+        std::fs::write(&path, r#"{"asset":{"version":"2.0"}}"#).unwrap();
+        let retry = load();
+        wait_for_loads(&vault);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(vault.inprogress_gltf.len(), 1);
+
+        // only the handles that own the model unload it
+        drop(failed);
+        assert_eq!(vault.inprogress_gltf.len(), 1);
+        drop(retry);
+        assert!(vault.inprogress_gltf.is_empty());
     }
 }

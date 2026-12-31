@@ -4,16 +4,16 @@
 use std::{hash::{Hash, Hasher}, marker::PhantomData, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 
 use ahash::AHasher;
-use anarchy::{AsyncTaskCreator, Res, Resource, SystemPin, World, pin};
+use anarchy::{Res, Resource, SystemPin, World, pin};
 use anyhow::bail;
-use gearbox_core::{Graphics, plugin, system};
+use gearbox_core::{Graphics, plugin, submit_load, system};
 use getset::Getters;
 use derive_more::{Deref, DerefMut};
 use image::{GenericImageView, ImageBuffer, Rgba};
 use magician_vgpu::{SinglePass, StaticTexture, Texture, VirtualGpu, glam::UVec2};
 use mutual::{CowData, DashMap, Ref, RefGuard, RelaxedMutex, SharedData};
 
-use crate::{Asset, AssetContent, AssetVault, BindableAssetVault, Handle, HandleInner, LoadableAssetVault, TextureHandle};
+use crate::{Asset, AssetContent, AssetVault, BindableAssetVault, Handle, HandleInner, HandleKey, LoadableAssetVault, run_blocking, TextureHandle};
 
 /// Plugin that adds the [`BindlessArrayTextureVault`] asset vault resource to the
 /// app as well as the needed upkeep systems.
@@ -35,8 +35,9 @@ impl Asset for BindlessArrayTextureAsset {
     fn unload_threshold() -> usize { 2 }
 
     fn unload(tracker: &Self::HandleTracker) {
-        tracker.1.texture_map.remove(&tracker.0);
-        tracker.1.unloaded_textures.remove(&tracker.0);
+        let key = HandleKey::of(tracker);
+        tracker.1.texture_map.remove_if(&tracker.0, |_, entry| HandleKey::of(entry.0.inner()) == key);
+        tracker.1.unloaded_textures.remove_if(&tracker.0, |_, entry| HandleKey::of(entry.0.inner()) == key);
     }
 }
 
@@ -163,7 +164,7 @@ impl LoadableAssetVault for BindlessArrayTextureVault {
         // the actual bytes are fetched/decoded off-thread and moved into `unloaded_textures`
         // once ready, where `update_bindless_textures` picks them up to do the (sync) GPU upload
         let inner = Arc::clone(&self.0);
-        world.submit_async_task(|_w| async move {
+        submit_load(world, async move {
             let result = async {
                 let bytes = content.into_bytes().await?;
                 // formats like TGA have no magic-byte signature, so the format must be
@@ -183,8 +184,11 @@ impl LoadableAssetVault for BindlessArrayTextureVault {
                     TextureType::TIFF => image::ImageFormat::Tiff,
                     TextureType::WEBP => image::ImageFormat::WebP,
                 };
-                let img = image::load_from_memory_with_format(&bytes, format)?;
-                anyhow::Ok((img.dimensions(), img.to_rgba8()))
+
+                run_blocking(move || {
+                    let img = image::load_from_memory_with_format(&bytes, format)?;
+                    Ok((img.dimensions(), img.to_rgba8()))
+                }).await
             }.await;
 
             // `remove` moves the handle out in one step rather than `get` (holding a read
@@ -198,7 +202,7 @@ impl LoadableAssetVault for BindlessArrayTextureVault {
                 Ok((dimensions, rgba)) => {
                     inner.unloaded_textures.insert(hash, (staged_handle, rgba, dimensions.into()));
                 }
-                Err(err) => eprintln!("Failed to load bindless texture: {err}"),
+                Err(err) => eprintln!("Failed to load bindless texture: {err:#}"),
             }
         })?;
 
@@ -496,15 +500,51 @@ mod tests {
     }
 
     #[test]
+    fn load_of_a_corrupt_texture_stops_pending() {
+        let world = World::default();
+        let vault = BindlessArrayTextureVault::default();
+        let _handle = vault.load(&world, AssetContent::Binary(Box::new([1, 2, 3])), TextureType::PNG).unwrap();
+
+        assert!(wait_until(Duration::from_secs(5), || vault.pending_loads.is_empty()));
+        assert!(vault.unloaded_textures.is_empty());
+    }
+
+    #[test]
+    fn dropping_a_failed_handle_keeps_the_retry() {
+        let world = World::default();
+        let vault = BindlessArrayTextureVault::default();
+        let path = std::env::temp_dir().join(format!("gearbox_bindless_retry_{}.png", std::process::id()));
+        let load = || vault.load(&world, path.clone().into(), TextureType::PNG).unwrap();
+
+        // the first load fails, as there is no file yet
+        let _ = std::fs::remove_file(&path);
+        let failed = load();
+        assert!(wait_until(Duration::from_secs(5), || vault.pending_loads.is_empty()));
+        std::fs::write(&path, COBBLESTONE_PNG).unwrap();
+        let retry = load();
+        let hash = retry.inner.0;
+        assert!(wait_until(Duration::from_secs(5), || vault.unloaded_textures.contains_key(&hash)));
+        std::fs::remove_file(&path).unwrap();
+
+        // only the handle that owns the texture unloads it
+        drop(failed);
+        assert!(vault.unloaded_textures.contains_key(&hash));
+        drop(retry);
+        assert!(!vault.unloaded_textures.contains_key(&hash));
+    }
+
+    #[test]
     fn concurrent_loads_of_identical_content_do_not_race() {
+        // shared, as dropping a world's last clone cancels the loads it started
+        let world = World::default();
         let vault = Arc::new(BindlessArrayTextureVault::default());
         let barrier = Arc::new(std::sync::Barrier::new(4));
 
         let handles: Vec<_> = (0..4).map(|_| {
             let vault = Arc::clone(&vault);
             let barrier = Arc::clone(&barrier);
+            let world = world.clone();
             std::thread::spawn(move || {
-                let world = World::default();
                 barrier.wait();
                 vault.load(&world, AssetContent::Binary(COBBLESTONE_PNG.into()), TextureType::PNG).unwrap()
             })

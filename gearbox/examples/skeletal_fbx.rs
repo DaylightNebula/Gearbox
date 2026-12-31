@@ -33,11 +33,11 @@ fn startup_triangle(
     );
 
     for z in -1 .. 2 {
-        let loaded = meshes.load(&world, AssetContent::File("./gearbox/assets/skeletal_fbx/SK_Character_Alien_Male_01.fbx".into()), SkeletalMeshLoadType::FBX)
-            .and_then(|mesh| Ok((mesh, textures.load(&world, AssetContent::File("./gearbox/assets/skeletal_fbx/PolygonSciFiCity_Texture_01_A.png".into()), TextureType::PNG)?)));
+        let loaded = meshes.load(&world, AssetContent::File("./gearbox/assets/Barbarian.fbx".into()), SkeletalMeshLoadType::FBX)
+            .and_then(|mesh| Ok((mesh, textures.load(&world, AssetContent::File("./gearbox/assets/barbarian_texture.png".into()), TextureType::PNG)?)));
         let ((model, _, anims), texture) = match loaded {
             Ok(loaded) => loaded,
-            Err(err) => return log::error!("Failed to load the alien model: {err:#}"),
+            Err(err) => return log::error!("Failed to load the Barbarian model: {err:#}"),
         };
         let texture = TextureHandle::Bindless(texture);
         let material = MaterialRef::new(SimpleTexturedMaterial::new(texture));
@@ -46,7 +46,7 @@ fn startup_triangle(
 
         world.spawn(
             EntityBuilder::new()
-                .push(Transform::new(Vec3::new(z as f32 * 5.0, 0.0, 0.0), Quat::IDENTITY, Vec3::ONE * 0.025))
+                .push(Transform::new(Vec3::new(z as f32 * 5.0, 0.0, 0.0), Quat::IDENTITY, Vec3::ONE * 3.0))
                 .push(material)
                 .push(animator)
                 .push(MeshRef::new(model))

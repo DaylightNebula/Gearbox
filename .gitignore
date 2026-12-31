@@ -6,3 +6,7 @@ target
 *.obj
 tests/web/node_modules/
 *-lock.json
+.DS_Store
+/gearbox/assets/Barbarian.fbx
+/gearbox/assets/Barbarian.glb
+/gearbox/assets/barbarian_texture.png

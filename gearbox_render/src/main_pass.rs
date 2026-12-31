@@ -4,7 +4,6 @@ use std::collections::LinkedList;
 
 use ahash::AHashMap;
 use anarchy::{EntityID, IntoSystem, Query, Res, ResMut, Resource, SingleThreadedExecutor, SystemGraph, SystemInstruction, SystemPin, World, after, pin};
-use anyhow::bail;
 use derive_more::{Deref, DerefMut};
 use gearbox_asset::{AtlasTexturesPlugin, BindlessTexturesPlugin};
 use gearbox_core::{App, Frame, Graphics, Transform, WindowDimensions, plugin, system};
@@ -274,11 +273,14 @@ fn draw_renderables(
             );
             if mat_result.is_err() { continue }
 
-            // validate mesh mat key, this has to be done after prep_render_entity to protect against material swapping
-            if material.id() != mesh_mat_key.1 { bail!("Material mismatch") }
-            if mesh.id() != mesh_mat_key.0 { bail!("Mesh mismatch") }
+            // validate mesh mat key, this has to be done after prep_render_entity to protect against material swapping.
+            // swapped entities are drawn next frame, with the right pipeline
+            if (mesh.id(), material.id()) != *mesh_mat_key { continue }
 
-            mesh.draw(graphics, pass, world, entity)?;
+            // a mesh that can't be drawn shouldn't stop the others
+            if let Err(err) = mesh.draw(graphics, pass, world, entity) {
+                log::error!("Failed to draw the mesh of {entity:?}: {err:#}");
+            }
         }
     }
 

@@ -44,6 +44,24 @@ impl <T: Asset> Clone for Handle<T> {
 unsafe impl <T: Asset> Send for Handle<T> {}
 unsafe impl <T: Asset> Sync for Handle<T> {}
 
+/// Tells apart handles made by separate loads, even of the same content. Clones of a handle
+/// share a key.
+///
+/// Loads of the same content share a hash, so [`Asset::unload`] compares keys to only remove
+/// what its own handle loaded, and not what a later load put in its place. A key is only
+/// meaningful while a clone of its handle exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandleKey(usize);
+
+impl HandleKey {
+    /// The key of the handle that `tracker` belongs to.
+    ///
+    /// # Parameters
+    /// * tracker: The tracker inside the handle, from `Handle::inner` or passed to
+    ///   [`Asset::unload`]. A copy of it has a different key.
+    pub fn of<H>(tracker: &H) -> Self { Self(std::ptr::from_ref(tracker) as usize) }
+}
+
 /// The data tracked by a [`Handle`]: the vault-defined [`Asset::HandleTracker`] used
 /// to locate and unload the asset, plus a marker tying the handle to its asset type.
 #[derive(Getters)]

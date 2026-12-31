@@ -4,7 +4,7 @@ use ahash::AHashMap;
 use anarchy::AsAny;
 use getset::{Getters, MutGetters};
 use gearbox_core::glam::Mat4;
-use gearbox_asset::{Asset, Handle};
+use gearbox_asset::{Asset, Handle, HandleKey};
 use gearbox_render::{MeshAsset, SimpleTexturedMaterial};
 use magician_vgpu::{BindableObject, MutableBuffer};
 use crate::shaders::skeletal::AnimationInfo;
@@ -56,7 +56,7 @@ impl Asset for SkeletalMesh {
     // vault's own `mesh` map alongside every handle given out to callers.
     fn unload_threshold() -> usize { 2 }
     fn unload(tracker: &Self::HandleTracker) {
-        tracker.1.remove(tracker.0);
+        tracker.1.remove_owned(tracker.0, HandleKey::of(tracker));
     }
 }
 

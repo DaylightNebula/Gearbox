@@ -126,8 +126,8 @@ impl Mesh for SkeletalMeshHandle {
         let skvault = world.resource::<SkeletalMeshVault>()
             .context("Could not find skeletal mesh vault")?;
 
-        let mesh = skvault.get(self)
-            .context("Failed to get mesh")?;
+        // nothing to draw until the mesh has loaded
+        let Some(mesh) = skvault.get(self) else { return Ok(()) };
 
         let mesh_vault = world.resource::<MeshAssetVault>()
             .context("Missing mesh vault")?;
@@ -165,57 +165,57 @@ impl Mesh for SkeletalMeshHandle {
         // execute animators animation queue before rendering
         animator.exec_anim_queue(&anim_vault, &mesh);
 
+        // get node transforms from the animator
+        let node_transforms = animator.animate(&mesh.bones);
+
+        // generate skin matrices (world * inverse bind), used by actual skinned vertices
+        let bones = if let (Some(skin), Some(nodes)) = (mesh.skin.as_ref(), node_transforms.as_ref()) {
+            let mut bones = skin.iter()
+                .map(|(idx, ibp)| nodes.get(*idx as usize).map_or(Mat4::IDENTITY, |node| node * ibp))
+                .map(|a| a.into())
+                .collect::<Vec<magician_vgpu::rust::Mat4>>();
+            bones.resize(MAX_SKELETAL_BONES, Mat4::IDENTITY.into());
+            bones
+        } else {
+            vec![Mat4::IDENTITY.into(); MAX_SKELETAL_BONES]
+        };
+
+        // generate plain per-node world matrices, used by rigid (non-skinned)
+        // attachments (hats, weapons, shields, etc) parented to a bone
+        let node_mats = if let Some(nodes) = node_transforms.as_ref() {
+            let mut node_mats = nodes.iter()
+                .map(|m| (*m).into())
+                .collect::<Vec<magician_vgpu::rust::Mat4>>();
+            node_mats.resize(MAX_SKELETAL_BONES, Mat4::IDENTITY.into());
+            node_mats
+        } else {
+            vec![Mat4::IDENTITY.into(); MAX_SKELETAL_BONES]
+        };
+
+        let info = AnimationInfo {
+            bones: bones.as_slice().try_into().unwrap(),
+            nodes: node_mats.as_slice().try_into().unwrap()
+        };
+
+        // create or update animation buffers, all of the bones share them
+        if self.animation_buffers.is_null() {
+            let buffer = MutableBuffer::new(
+                vgpu, &info,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST
+            );
+            let bindable = BindableObject
+                ::<AnimationInfoInput>
+                ::from_inputs(vgpu, &buffer.buffer());
+            self.animation_buffers.set(SkeletalAnimationBuffers { buffer, bindable });
+        } else {
+            self.animation_buffers.get_ref().buffer.write(vgpu, &info)
+                .expect("Failed to update animation buffers");
+        }
+
+        pass.bind_raw(3, &self.animation_buffers.get_ref().bindable.bind_group());
+
         // render each bone
         for bone in &mesh.bones {
-            // get node transforms from the animator
-            let node_transforms = animator.animate(bone);
-
-            // generate skin matrices (world * inverse bind), used by actual skinned vertices
-            let bones = if let (Some(skin), Some(nodes)) = (mesh.skin.as_ref(), node_transforms.as_ref()) {
-                let mut bones = skin.iter()
-                    .map(|(idx, ibp)| nodes[*idx as usize] * ibp)
-                    .map(|a| a.into())
-                    .collect::<Vec<magician_vgpu::rust::Mat4>>();
-                bones.resize(MAX_SKELETAL_BONES, Mat4::IDENTITY.into());
-                bones
-            } else {
-                vec![Mat4::IDENTITY.into(); MAX_SKELETAL_BONES]
-            };
-
-            // generate plain per-node world matrices, used by rigid (non-skinned)
-            // attachments (hats, weapons, shields, etc) parented to a bone
-            let node_mats = if let Some(nodes) = node_transforms.as_ref() {
-                let mut node_mats = nodes.iter()
-                    .map(|m| (*m).into())
-                    .collect::<Vec<magician_vgpu::rust::Mat4>>();
-                node_mats.resize(MAX_SKELETAL_BONES, Mat4::IDENTITY.into());
-                node_mats
-            } else {
-                vec![Mat4::IDENTITY.into(); MAX_SKELETAL_BONES]
-            };
-
-            let info = AnimationInfo {
-                bones: bones.as_slice().try_into().unwrap(),
-                nodes: node_mats.as_slice().try_into().unwrap()
-            };
-
-            if self.animation_buffers.is_null() {
-                let buffer = MutableBuffer::new(
-                    vgpu, &info,
-                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST
-                );
-                let bindable = BindableObject
-                    ::<AnimationInfoInput>
-                    ::from_inputs(vgpu, &buffer.buffer());
-                self.animation_buffers.set(SkeletalAnimationBuffers { buffer, bindable });
-            } else {
-                self.animation_buffers.get_ref().buffer.write(vgpu, &info)
-                    .expect("Failed to update animation buffers");
-            }
-
-            pass.bind_raw(3, &self.animation_buffers.get_ref().bindable.bind_group());
-
-
             recr_bone(
                 vgpu,
                 &mesh_vault,

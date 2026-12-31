@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ahash::AHashMap;
 use anarchy::Resource;
 use derive_more::{Deref, DerefMut};
-use gearbox_asset::{Asset, AssetVault, Handle, LazyAssetVault};
+use gearbox_asset::{Asset, AssetVault, Handle, HandleKey, LazyAssetVault};
 use mutual::{CowData, DashMap, RefCowData};
 
 use crate::PreProcessAnimation;
@@ -19,7 +19,8 @@ impl std::fmt::Debug for AnimationVault {
 
 #[derive(Default)]
 pub struct AnimationVaultInner {
-    storage: DashMap<u64, CowData<AnimationSet>>
+    /// Each entry has the key of the handle that owns it.
+    storage: DashMap<u64, (HandleKey, CowData<AnimationSet>)>
 }
 
 #[derive(Default, Deref, DerefMut, Debug)]
@@ -31,7 +32,8 @@ impl Asset for AnimationSet {
 
     fn unload_threshold() -> usize { 1 }
     fn unload(tracker: &Self::HandleTracker) {
-        tracker.1.storage.remove(&tracker.0);
+        let key = HandleKey::of(tracker);
+        tracker.1.storage.remove_if(&tracker.0, |_, entry| entry.0 == key);
     }
 }
 
@@ -41,9 +43,9 @@ impl AssetVault for AnimationVault {
     type LookupResult = RefCowData<AnimationSet>;
 
     fn get(&self, handle: &Self::Lookup) -> Option<Self::LookupResult> {
-        let Some(cow) = self.storage.get(&handle.inner().0) else { return None };
-        if cow.is_null() { return None }
-        return Some(cow.get_ref());
+        let Some(entry) = self.storage.get(&handle.inner().0) else { return None };
+        if entry.1.is_null() { return None }
+        return Some(entry.1.get_ref());
     }
 }
 
@@ -53,15 +55,35 @@ impl LazyAssetVault for AnimationVault {
 
     fn allocate(&self, alloc: Self::AllocTy) -> anyhow::Result<Self::Lookup> {
         let handle = Handle::new((alloc, Arc::clone(&self.0)));
-        self.storage.insert(alloc, CowData::null());
+        self.storage.insert(alloc, (HandleKey::of(handle.inner()), CowData::null()));
         return Ok(handle);
     }
 
     fn store(&self, _world: &anarchy::World, handle: Self::Lookup, store: Self::Store) {
-        if let Some(cow) = self.storage.get(&handle.inner().0) {
-            cow.set(store);
+        if let Some(entry) = self.storage.get(&handle.inner().0) {
+            entry.1.set(store);
         } else {
-            self.storage.insert(handle.inner().0, CowData::new(store));
+            self.storage.insert(handle.inner().0, (HandleKey::of(handle.inner()), CowData::new(store)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anarchy::World;
+
+    use super::*;
+
+    #[test]
+    fn dropping_an_old_handle_keeps_newer_animations() {
+        let (world, vault) = (World::default(), AnimationVault::default());
+        let old = vault.allocate(1).unwrap();
+        let new = vault.allocate(1).unwrap();
+        vault.store(&world, new.clone(), AnimationSet::default());
+
+        drop(old);
+        assert!(vault.get(&new).is_some());
+        drop(new);
+        assert!(vault.storage.is_empty());
     }
 }

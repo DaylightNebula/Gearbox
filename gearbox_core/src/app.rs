@@ -3,6 +3,8 @@
 
 use std::{any::TypeId, collections::HashSet, path::{Path, PathBuf}, sync::{Arc, atomic::AtomicBool}, time::Duration};
 
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
 use anarchy::{AsyncTaskCreator, AsyncWorldTasks, ErasedSystem, IntoSystem, Resource, SingleThreadedExecutor, SystemGraph, SystemInstruction, SystemKey, SystemMeta, World};
 use derive_more::{Deref, DerefMut};
 use magician_vgpu::{RenderFrame, glam::UVec2};
@@ -10,10 +12,21 @@ use nebfs::VirtualFile;
 use web_time::Instant;
 use winit::{event_loop::EventLoop, window::{Window, WindowAttributes}};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::BackgroundLoads;
 use crate::{DEFAULT_FIXED_TIMESTEP, DEFAULT_SCREENSHOT_FRAME, EnvOptions, ErrorLog, Frame, FrameCount, Graphics, Pacer, Plugin, RenderDeltaTime, RenderRate, Screenshots, UpdateDeltaTime, UpdateRate, save_capture};
 
 /// How long a closing app waits for its update thread and async tasks to finish.
 pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How many threads an app's async tasks run on.
+#[cfg(not(target_arch = "wasm32"))]
+const ASYNC_THREADS: usize = 2;
+
+/// How many more threads run blocking work for those tasks, such as decoding assets and
+/// reading files.
+#[cfg(not(target_arch = "wasm32"))]
+const BLOCKING_THREADS: usize = 4;
 
 /// Resource holding the current size of the app's window (or headless render target), in
 /// pixels. Kept in sync automatically whenever the window is resized.
@@ -84,6 +97,9 @@ pub struct App {
     /// The thread running the update graph, unless it runs from `render`.
     #[cfg(not(target_arch = "wasm32"))]
     update_thread: Option<std::thread::JoinHandle<()>>,
+    /// Runs the world's async tasks, `None` if it failed to start (see `build_error`).
+    #[cfg(not(target_arch = "wasm32"))]
+    runtime: Option<tokio::runtime::Runtime>,
     added_plugins: HashSet<TypeId>,
     /// The first error from appending a system, returned by [`App::run`].
     build_error: Option<anyhow::Error>,
@@ -101,11 +117,15 @@ pub struct App {
 
 impl App {
     /// Create a new `App` instance.
+    ///
+    /// Natively this starts the tokio runtime that the world's async tasks run on, so plugins
+    /// can submit tasks while they are built. If it can't start, [`App::run`] returns the error.
     pub fn new() -> Self {
         #[cfg(target_arch = "wasm32")]
         console_error_panic_hook::set_once();
 
-        let app = App {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut app = App {
             startup: SystemGraph::new(),
             update: SystemGraph::new(),
             render_startup: SystemGraph::new(),
@@ -124,6 +144,8 @@ impl App {
             running: Arc::new(AtomicBool::new(true)),
             #[cfg(not(target_arch = "wasm32"))]
             update_thread: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            runtime: None,
             added_plugins: HashSet::new(),
             build_error: None,
             screenshot_errors: Vec::new(),
@@ -132,6 +154,16 @@ impl App {
             window_attributes: Window::default_attributes(),
             world: World::default()
         };
+
+        // share one runtime between the app and its world's tasks
+        #[cfg(not(target_arch = "wasm32"))]
+        match start_runtime() {
+            Ok(runtime) => {
+                app.world.insert_resource(AsyncWorldTasks::from_handle(runtime.handle().clone()));
+                app.runtime = Some(runtime);
+            }
+            Err(err) => app.build_error = Some(err),
+        }
 
         return app.add_resource(WindowDimensions(UVec2::ZERO))
             .add_resource(UpdateRate(60))
@@ -159,7 +191,8 @@ impl App {
     pub fn with_window_attributes<F>(mut self, func: F) -> Self
         where F: FnOnce(WindowAttributes) -> WindowAttributes
     {
-        self.window_attributes = func(self.window_attributes);
+        let attributes = std::mem::replace(&mut self.window_attributes, Window::default_attributes());
+        self.window_attributes = func(attributes);
         return self;
     }
 
@@ -202,7 +235,7 @@ impl App {
     /// Run exactly one update pass per rendered frame, on the render thread, and set both
     /// [`UpdateDeltaTime`] and [`RenderDeltaTime`] to `step`, so every run of the app sees
     /// the same times. [`UpdateRate`] is ignored. Natively, each frame also waits for
-    /// background work started with [`run_async`](crate::run_async) (such as asset loads),
+    /// asset loads started with [`submit_load`](crate::submit_load), as the vaults' are,
     /// so assets arrive on the same frame every run.
     pub fn with_fixed_timestep(mut self, step: Duration) -> Self {
         self.fixed_timestep = Some(step);
@@ -368,9 +401,14 @@ impl App {
     /// # Errors
     ///
     /// Returns the first error from appending a system (a cycle or a contradicting pin) or
-    /// passed to [`report_error`](Self::report_error), an
+    /// passed to [`report_error`](Self::report_error), the async runtime failing to start, an
     /// invalid `GEARBOX_*` variable, a headless app's GPU failing to start or render, or an
     /// error from the event loop.
+    ///
+    /// # Panics
+    ///
+    /// Natively, if called from async code such as a `#[tokio::main]` function, as the app
+    /// waits for the GPU on its own runtime.
     pub fn run(mut self) -> anyhow::Result<()> {
         if let Some(err) = self.build_error.take() { return Err(err) }
 
@@ -441,10 +479,19 @@ impl App {
         cfg!(target_arch = "wasm32") || self.fixed_timestep.is_some()
     }
 
+    /// Runs `future` on the calling thread until it finishes, using the app's runtime.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn block_on<F: Future>(&self, future: F) -> anyhow::Result<F::Output> {
+        let runtime = self.runtime
+            .as_ref()
+            .context("The app has no async runtime")?;
+        Ok(runtime.block_on(future))
+    }
+
     /// Render offscreen at `size` until the frame limit, with no window or event loop.
     #[cfg(not(target_arch = "wasm32"))]
     fn run_headless(mut self, size: UVec2) -> anyhow::Result<()> {
-        let vgpu = pollster::block_on(magician_vgpu::VirtualGpu::new_headless(size.x, size.y))?;
+        let vgpu = self.block_on(magician_vgpu::VirtualGpu::new_headless(size.x, size.y))??;
         self.world.insert_resource(Graphics(vgpu));
         self.world.insert_resource(Frame::default());
         configure_surface(&self.world, size.x, size.y);
@@ -576,6 +623,18 @@ impl App {
     /// [`Graphics`] doesn't exist yet or the surface can't be drawn to (e.g. the window is
     /// hidden), in which case nothing has requested the next redraw.
     pub(crate) fn render(&mut self) -> anyhow::Result<bool> {
+        // with a fixed time step, background loads finish before the frame that can use them,
+        // so every run sees each asset arrive on the same frame
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.fixed_timestep.is_some() {
+            // cloned so the resource isn't held while waiting, as loads may start others
+            let loads = self.world
+                .resource::<BackgroundLoads>()
+                .ok()
+                .map(|loads| loads.clone());
+            if let Some(loads) = loads { loads.wait(); }
+        }
+
         // a fixed time step updates only on frames that render, so frame N always follows
         // N updates; otherwise updates keep their own pace while frames can't render
         if self.update_in_render() && self.fixed_timestep.is_none() {
@@ -650,6 +709,26 @@ impl App {
         }
         Ok(true)
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for App {
+    /// Stops the runtime without waiting, as `shutdown` has already given tasks their time.
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() { runtime.shutdown_background(); }
+    }
+}
+
+/// Starts the runtime for an app's async tasks.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(ASYNC_THREADS)
+        .max_blocking_threads(BLOCKING_THREADS)
+        .thread_name("gearbox-async")
+        .enable_all()
+        .build()
+        .context("Failed to start the async runtime")
 }
 
 /// Configure the GPU surface for a `width` by `height` window and update [`WindowDimensions`].
@@ -761,6 +840,36 @@ mod tests {
     fn conflicting_macro_systems_are_reported() {
         let app = App::new().add_plugin(CyclePlugin);
         assert!(app.build_error.is_some());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn world_tasks_run_on_the_apps_runtime() {
+        let app = App::new();
+        let task = app.world
+            .submit_async_task(|_world| std::future::pending::<()>())
+            .unwrap();
+        assert_eq!(app.runtime.as_ref().unwrap().metrics().num_alive_tasks(), 1);
+        task.cancel();
+
+        let task = app.world.submit_async_task(|_world| async { 1 + 2 }).unwrap();
+        assert_eq!(app.block_on(async { task.await }).unwrap().unwrap(), 3);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dropping_an_app_does_not_wait_for_blocking_work() {
+        let (started, wait_for_start) = std::sync::mpsc::channel();
+        let app = App::new();
+        app.world.submit_async_task(|_world| async move {
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(3));
+        }).unwrap();
+        wait_for_start.recv().unwrap();
+
+        let start = Instant::now();
+        drop(app);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

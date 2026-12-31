@@ -178,8 +178,9 @@ impl Animator {
     }
 
     /// Internal function for calculation the transform matrices of each `ModelBone`
-    /// in a `SkeletalMesh` during rendering.
-    pub(crate) fn animate(&mut self, bone: &ModelBone) -> Option<Vec<Mat4>> {
+    /// in a `SkeletalMesh` during rendering.  Takes all of the mesh's top-level bones, as its skin
+    /// can use joints from any of them.  The matrices are indexed by node id.
+    pub(crate) fn animate(&mut self, bones: &[ModelBone]) -> Option<Vec<Mat4>> {
         // get animation, animation state, and run time
         let Some(state) = self.state.as_ref() else { return None };
         let Some(animation) = self.animations.get(&state.animation) else { return None };
@@ -191,14 +192,14 @@ impl Animator {
             return None;
         }
 
+        // loop the time, poses have no length to loop over
+        let time = if animation.length > 0.0 { anim_time % animation.length } else { 0.0 };
+
         // animate bone matrices
         let mut nodes = Vec::new();
-        animate_matrices(
-            &mut nodes, 
-            bone, animation, 
-            &Mat4::IDENTITY, 
-            anim_time % animation.length
-        );
+        for bone in bones {
+            animate_matrices(&mut nodes, bone, animation, &Mat4::IDENTITY, time);
+        }
         return Some(nodes);
     }
 }
@@ -221,23 +222,24 @@ pub fn animate_matrices(
     time: f32
 ) {
     // calculate animated matrix, falling back to the node's authored rest pose
-    // (not identity) when it has no animation channel of its own - this keeps
+    // (not identity) for anything that isn't animated - this keeps
     // unanimated attachment nodes (props parented to a bone) at their correct
     // offset instead of snapping to their parent bone's origin.
     let local_matrix = animation.channels
         .get(&(node.id as usize)).map(|channel| {
+            let (rest_scale, rest_rotation, rest_translation) = node.transform.to_scale_rotation_translation();
             let translation = channel.positions
                 .as_ref()
-                .map(|(a, b, c)| compute_vector_interpolation(a, &b, &c, time))
-                .unwrap_or(Vec3::ZERO);
+                .and_then(|(a, b, c)| compute_vector_interpolation(a, b, c, time))
+                .unwrap_or(rest_translation);
             let rotation = channel.rotations
                 .as_ref()
-                .map(|(a, b, c)| compute_rotation_interpolation(a, &b, &c, time))
-                .unwrap_or(Quat::IDENTITY);
+                .and_then(|(a, b, c)| compute_rotation_interpolation(a, b, c, time))
+                .unwrap_or(rest_rotation);
             let scale = channel.scale
                 .as_ref()
-                .map(|(a, b, c)| compute_vector_interpolation(a, &b, &c, time))
-                .unwrap_or(Vec3::ONE);
+                .and_then(|(a, b, c)| compute_vector_interpolation(a, b, c, time))
+                .unwrap_or(rest_scale);
 
             Transform::new(translation, rotation, scale).as_matix()
         }).unwrap_or(node.transform);
@@ -259,57 +261,59 @@ pub fn animate_matrices(
 
 /// Gets the before and after frame using the timing array
 /// The frames are selected at the same indices that the given time value is between in the timing array
+/// Times before the first frame or after the last one hold that frame
 /// 
-/// Returns (the before frame, the after frame, the time in the frame as a percentage)
+/// Returns (the before frame, the after frame, the time in the frame as a percentage), or `None` if there are no frames
 fn get_timed_first_last<'a, T>(
     timing: &[f32],
     values: &'a [T],
     time: f32
-) -> (&'a T, &'a T, f32) {
-    // restrict timing to in range
-    let time = time % timing.last().unwrap_or(&0.0);
+) -> Option<(&'a T, &'a T, f32)> {
+    // get indices, both are the same frame when outside of the timing array
+    let next_idx = timing.partition_point(|frame| *frame <= time);
+    let first_idx = next_idx.saturating_sub(1);
+    let last_idx = next_idx.min(timing.len().checked_sub(1)?);
 
-    // get indices
-    let mut last_idx = 0;
-    while timing[last_idx] <= time { last_idx += 1; }
-    let first_idx = last_idx.checked_sub(1).unwrap_or(0);
+    // get how far between the frames the time is
+    let length = timing[last_idx] - timing[first_idx];
+    let percent = if length > 0.0 { (time - timing[first_idx]) / length } else { 0.0 };
 
     // compile results
-    (&values[first_idx], &values[last_idx], (time - timing[first_idx]) / (timing[last_idx] - timing[first_idx]))
+    Some((values.get(first_idx)?, values.get(last_idx)?, percent))
 }
 
-/// Computes the animated interpolation of a list of vectors
+/// Computes the animated interpolation of a list of vectors, `None` if there are no keyframes
 fn compute_vector_interpolation(
     interpolation: &Interpolation,
     timing: &[f32],
     vectors: &[Vec3],
     time: f32
-) -> Vec3 {
-    let (first, last, time) = get_timed_first_last(timing, vectors, time);
+) -> Option<Vec3> {
+    let (first, last, time) = get_timed_first_last(timing, vectors, time)?;
 
     // return interpolated vectors
-    return match interpolation {
+    Some(match interpolation {
         Interpolation::Linear => (*first * (1.0 - time)) + (*last * time),
         Interpolation::Wave => {
             let time = ((time - 0.5) * PI).sin() * 0.5 + 0.5;
             (*first * (1.0 - time)) + (*last * time)
         },
         Interpolation::Step => *first
-    }
+    })
 }
 
-/// Computes the animated interpolation of a list of quaternion
+/// Computes the animated interpolation of a list of quaternion, `None` if there are no keyframes
 fn compute_rotation_interpolation(
     interpolation: &Interpolation,
     timing: &[f32],
     rotations: &[Quat],
     time: f32
-) -> Quat {
-    let (first, last, time) = get_timed_first_last(timing, rotations, time);
+) -> Option<Quat> {
+    let (first, last, time) = get_timed_first_last(timing, rotations, time)?;
 
     // return interpolated rotations
     // https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#appendix-c-interpolation
-    return match interpolation {
+    Some(match interpolation {
         Interpolation::Linear => first.slerp(*last, time),
         Interpolation::Wave => {
             // calculate time values then slerp the final rotation
@@ -317,5 +321,142 @@ fn compute_rotation_interpolation(
             first.slerp(*last, time)
         },
         Interpolation::Step => *first
-    };
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::FRAC_PI_2;
+
+    use crate::data::Channel;
+
+    use super::*;
+
+    /// Makes a bone 1 up from its parent, which is node 0.
+    fn bone() -> ModelBone {
+        ModelBone { id: 0, transform: Mat4::from_translation(Vec3::Y), mesh: None, children: vec![] }
+    }
+
+    /// Makes an animation of `length` seconds that moves node 0 along X, with a key at each `(time, x)`.
+    fn slide(interpolation: Interpolation, length: f32, keys: &[(f32, f32)]) -> Animation {
+        let times = keys.iter().map(|(time, _)| *time).collect();
+        let positions = keys.iter().map(|(_, x)| Vec3::X * *x).collect();
+        let channel = Channel { id: 0, positions: Some((interpolation, times, positions)), rotations: None, scale: None };
+        Animation { name: None, channels: AHashMap::from_iter([(0, channel)]), length }
+    }
+
+    /// Makes an animator playing `animation`, `time` seconds in.
+    fn playing(animation: Animation, time: f32, is_looping: bool) -> Animator {
+        let state = AnimatorState { animation: "slide".into(), time, is_looping };
+        Animator::from_raw(AHashMap::from_iter([("slide".into(), animation)]), Some(state))
+    }
+
+    /// Gets where `animation` puts node 0 at `time`.
+    fn position(animation: &Animation, time: f32) -> Vec3 {
+        let mut nodes = Vec::new();
+        animate_matrices(&mut nodes, &bone(), animation, &Mat4::IDENTITY, time);
+        nodes[0].w_axis.truncate()
+    }
+
+    #[test]
+    fn keyframes_are_interpolated() {
+        let keys = [(0.0, 0.0), (1.0, 4.0), (2.0, 0.0)];
+        for (interpolation, time, x) in [
+            (Interpolation::Linear, 0.0, 0.0),
+            (Interpolation::Linear, 0.25, 1.0),
+            (Interpolation::Linear, 1.5, 2.0),
+            (Interpolation::Step, 0.99, 0.0),
+            (Interpolation::Step, 1.0, 4.0),
+            (Interpolation::Wave, 0.5, 2.0),
+            (Interpolation::Wave, 1.0, 4.0)
+        ] {
+            let actual = position(&slide(interpolation, 2.0, &keys), time).x;
+            assert!((actual - x).abs() < 1e-5, "{interpolation:?} at {time}: {actual}, not {x}");
+        }
+    }
+
+    #[test]
+    fn children_follow_their_animated_parent() {
+        let mut parent = bone();
+        parent.children = vec![ModelBone { id: 1, ..bone() }];
+        let channel = Channel {
+            id: 0,
+            positions: Some((Interpolation::Linear, vec![0.0, 1.0], vec![Vec3::X; 2])),
+            rotations: Some((Interpolation::Linear, vec![0.0, 1.0], vec![Quat::IDENTITY, Quat::from_rotation_z(FRAC_PI_2 * 2.0 - 0.01)])),
+            scale: None
+        };
+        let animation = Animation { name: None, channels: AHashMap::from_iter([(0, channel)]), length: 1.0 };
+
+        // halfway, the parent has turned about 90 degrees, so the child is to its left
+        let mut nodes = Vec::new();
+        animate_matrices(&mut nodes, &parent, &animation, &Mat4::IDENTITY, 0.5);
+        assert!(nodes[1].w_axis.truncate().abs_diff_eq(Vec3::ZERO, 0.01), "{}", nodes[1]);
+    }
+
+    #[test]
+    fn looping_animations_repeat_and_others_stop() {
+        let animation = || slide(Interpolation::Linear, 1.0, &[(0.0, 0.0), (1.0, 4.0)]);
+
+        // 1.25 seconds in is 0.25 seconds into the second loop
+        let mut looping = playing(animation(), 1.25, true);
+        let nodes = looping.animate(&[bone()]).unwrap();
+        assert!((nodes[0].w_axis.x - 1.0).abs() < 1e-5);
+
+        let mut once = playing(animation(), 0.25, false);
+        assert!(once.animate(&[bone()]).is_some());
+        let mut finished = playing(animation(), 1.25, false);
+        assert!(finished.animate(&[bone()]).is_none());
+        assert!(finished.state().is_none());
+    }
+
+    #[test]
+    fn all_top_level_bones_are_animated_together() {
+        // FBX files keep the skeleton and the meshes in separate top-level nodes
+        let mesh = ModelBone { id: 1, ..bone() };
+        let mut animator = playing(slide(Interpolation::Linear, 1.0, &[(0.0, 0.0), (1.0, 4.0)]), 0.5, true);
+        let nodes = animator.animate(&[bone(), mesh]).unwrap();
+
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].w_axis.truncate(), Vec3::X * 2.0);
+        assert_eq!(nodes[1].w_axis.truncate(), Vec3::Y);
+    }
+
+    #[test]
+    fn unknown_animations_do_not_play() {
+        let mut animator = playing(slide(Interpolation::Linear, 1.0, &[(0.0, 0.0), (1.0, 4.0)]), 0.0, true);
+        animator.play("missing", true);
+        assert!(animator.animate(&[bone()]).is_none());
+    }
+
+    #[test]
+    fn single_keyframe_poses_are_held() {
+        let mut animator = playing(slide(Interpolation::Linear, 0.0, &[(0.0, 4.0)]), 0.5, true);
+        let nodes = animator.animate(&[bone()]).unwrap();
+        assert_eq!(nodes[0].w_axis.x, 4.0);
+    }
+
+    #[test]
+    fn channels_that_start_late_hold_their_first_keyframe() {
+        let animation = slide(Interpolation::Linear, 2.0, &[(1.0, 4.0), (2.0, 8.0)]);
+        assert_eq!(position(&animation, 0.5).x, 4.0);
+    }
+
+    #[test]
+    fn channels_that_end_early_hold_their_last_keyframe() {
+        let animation = slide(Interpolation::Linear, 2.0, &[(0.0, 0.0), (1.0, 4.0)]);
+        assert_eq!(position(&animation, 1.5).x, 4.0);
+    }
+
+    #[test]
+    fn properties_without_keyframes_keep_the_rest_pose() {
+        // only the rotation is animated, so the bone should stay 1 up
+        let channel = Channel {
+            id: 0,
+            positions: None,
+            rotations: Some((Interpolation::Linear, vec![0.0, 1.0], vec![Quat::IDENTITY; 2])),
+            scale: None
+        };
+        let animation = Animation { name: None, channels: AHashMap::from_iter([(0, channel)]), length: 1.0 };
+        assert_eq!(position(&animation, 0.5), Vec3::Y);
+    }
 }

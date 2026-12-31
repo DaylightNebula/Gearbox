@@ -304,8 +304,9 @@ world.spawn(
 );
 ```
 
-See the `skeletal_gltf`, `skeletal_fbx` and `skeletal_viewer` examples. Their model files
-aren't committed: put them in `gearbox/examples/skeletal_*/`, or pass one to the viewer.
+See the `skeletal_gltf`, `skeletal_fbx` and `skeletal_viewer` examples. The first two
+load `Barbarian.glb`, and `Barbarian.fbx` with `barbarian_texture.png`, from `gearbox/assets/`.
+The viewer takes the path of a glTF/GLB file, or asks for one.
 
 ### Physics (`rapier` feature)
 
@@ -418,7 +419,8 @@ App::new()
 - **Fixed time step.** With `with_fixed_timestep`, the app runs one update pass per frame
   and sets both delta times to the step. It also waits for background asset loads before
   each frame, so every run produces the same frames. Headless apps use a 1/60 s step
-  unless you set one.
+  unless you set one. The asset vaults' loads are waited for, and so are your own if you
+  start them with `submit_load(&world, future)`. The web can't wait for loads.
 - **Screenshots from systems.** A system can request a screenshot through the
   `Screenshots` resource (`capture(path)` or `capture_at(frame, path)`). `FrameCount` holds
   the current frame number.
@@ -455,6 +457,9 @@ world.submit_async_task(|world| async move {
     socket.send_disconnect().await;
 })?;
 ```
+
+Natively, these tasks run on a tokio runtime that `App` starts and owns, so call `App::run` from
+a normal `main`, not a `#[tokio::main]` one, where it panics.
 
 Import `anarchy::AsyncTaskCreator` to use both methods. The web can't wait either, so tasks there are only asked to finish.
 

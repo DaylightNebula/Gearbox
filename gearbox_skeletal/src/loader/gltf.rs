@@ -134,6 +134,12 @@ fn unpack_animation<'a>(
             gltf::animation::Interpolation::CubicSpline => Interpolation::Wave,
         };
 
+        // cubic splines store an in-tangent, a value and an out-tangent per keyframe, only the value is used
+        let (first, step) = match interpolation {
+            Interpolation::Wave => (1, 3),
+            _ => (0, 1)
+        };
+
         // setup reader
         let reader = ch.reader(|buffer| Some(&buffers[buffer.index()]));
 
@@ -151,19 +157,27 @@ fn unpack_animation<'a>(
         if let Some(outputs) = reader.read_outputs() {
             match outputs {
                 gltf::animation::util::ReadOutputs::Translations(translations) => {
-                    let translations = translations.map(|vec| vec.into());
+                    let translations = translations
+                        .skip(first)
+                        .step_by(step)
+                        .map(|vec| vec.into());
                     channel.positions =
                         Some((interpolation, timestamps, translations.collect::<Vec<_>>()))
                 }
                 gltf::animation::util::ReadOutputs::Rotations(rotations) => {
                     let rotations = rotations
                         .into_f32()
+                        .skip(first)
+                        .step_by(step)
                         .map(|rotation| Quat::from_array(rotation));
                     channel.rotations =
                         Some((interpolation, timestamps, rotations.collect::<Vec<_>>()));
                 }
                 gltf::animation::util::ReadOutputs::Scales(scales) => {
-                    let scales = scales.map(|vec| vec.into());
+                    let scales = scales
+                        .skip(first)
+                        .step_by(step)
+                        .map(|vec| vec.into());
                     channel.scale = Some((interpolation, timestamps, scales.collect::<Vec<_>>()));
                 }
                 gltf::animation::util::ReadOutputs::MorphTargetWeights(_) => {
@@ -428,4 +442,66 @@ fn unpack_buffers(
     }
 
     return buffer_data;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Loads an animation that moves a node along X, with 2 keyframes and the output values in `xs`.
+    fn slide(interpolation: &str, xs: &[f32]) -> PreProcessAnimation {
+        let mut values = vec![0.0, 1.0];
+        values.extend(xs.iter().flat_map(|x| [*x, 0.0, 0.0]));
+        let bytes = values.iter()
+            .flat_map(|value: &f32| value.to_le_bytes())
+            .collect::<Vec<_>>();
+
+        let json = format!(
+            r#"{{
+                "asset": {{ "version": "2.0" }},
+                "nodes": [{{ "name": "Bone" }}],
+                "buffers": [{{ "byteLength": {length}, "uri": "unused.bin" }}],
+                "bufferViews": [
+                    {{ "buffer": 0, "byteLength": 8 }},
+                    {{ "buffer": 0, "byteOffset": 8, "byteLength": {output_length} }}
+                ],
+                "accessors": [
+                    {{ "bufferView": 0, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1] }},
+                    {{ "bufferView": 1, "componentType": 5126, "count": {count}, "type": "VEC3" }}
+                ],
+                "animations": [{{
+                    "name": "Slide",
+                    "channels": [{{ "sampler": 0, "target": {{ "node": 0, "path": "translation" }} }}],
+                    "samplers": [{{ "input": 0, "output": 1, "interpolation": "{interpolation}" }}]
+                }}]
+            }}"#,
+            length = bytes.len(), output_length = bytes.len() - 8, count = xs.len()
+        );
+        let gltf = Gltf::from_slice(json.as_bytes()).unwrap();
+        let animation = gltf.animations()
+            .next()
+            .unwrap();
+
+        let (name, animation) = unpack_animation(&vec![bytes], &animation);
+        assert_eq!(name, "Slide");
+        animation
+    }
+
+    #[test]
+    fn animations_keep_their_keyframes() {
+        let animation = slide("LINEAR", &[2.0, 4.0]);
+        let (interpolation, times, positions) = animation.channels["Bone"].positions.as_ref().unwrap();
+
+        assert_eq!(animation.length, 1.0);
+        assert!(matches!(interpolation, Interpolation::Linear));
+        assert_eq!((times.as_slice(), positions.as_slice()), ([0.0, 1.0].as_slice(), [Vec3::X * 2.0, Vec3::X * 4.0].as_slice()));
+    }
+
+    #[test]
+    fn cubic_spline_tangents_are_not_keyframes() {
+        // each keyframe is stored as an in-tangent, a value and an out-tangent
+        let animation = slide("CUBICSPLINE", &[9.0, 2.0, 9.0, 9.0, 4.0, 9.0]);
+        let (_, _, positions) = animation.channels["Bone"].positions.as_ref().unwrap();
+        assert_eq!(positions, &[Vec3::X * 2.0, Vec3::X * 4.0]);
+    }
 }

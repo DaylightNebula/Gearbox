@@ -32,12 +32,15 @@ pub fn load(
 
     let texture_vault = TextureVault::current(world, vgpu)?;
 
+    // every mesh is skinned with this one set of joints
+    let joints = skin_joints(scene);
+
     // load nodes, skipping ufbx's synthetic scene root
     let nodes = scene
         .root_node
         .children
         .iter()
-        .map(|node| unpack_node(vgpu, &mut meshes, &mut node_id_map, mesh_vault, node, hash))
+        .map(|node| unpack_node(vgpu, &mut meshes, &mut node_id_map, mesh_vault, node, hash, &joints))
         .collect::<Vec<_>>();
 
     // load material (only the first, mirroring the gltf loader)
@@ -52,26 +55,14 @@ pub fn load(
         .anim_stacks
         .iter()
         .map(|stack| unpack_animation(scene, stack))
-        .collect::<AHashMap<_, _>>();
+        .collect::<anyhow::Result<AHashMap<_, _>>>()?;
     println!("Loaded {} fbx animations!", animations.len());
-
-    // load skin (only the first, mirroring the gltf loader)
-    let skin = scene.skin_deformers.iter().next().map(|deformer| {
-        deformer
-            .clusters
-            .iter()
-            .filter_map(|cluster| {
-                let bone = cluster.bone_node.as_ref()?;
-                Some((bone.element.typed_id as u16, matrix_to_mat4(&cluster.geometry_to_bone)))
-            })
-            .collect::<Vec<_>>()
-    });
 
     Ok((
         SkeletalMesh {
             bones: nodes,
             node_id_map,
-            skin,
+            skin: (!joints.is_empty()).then_some(joints),
             meshes,
             material
         },
@@ -85,7 +76,8 @@ fn unpack_node(
     node_id_map: &mut AHashMap<String, usize>,
     mesh_vault: &MeshAssetVault,
     node: &ufbx::Node,
-    hash: u64
+    hash: u64,
+    joints: &[(u16, Mat4)]
 ) -> ModelBone {
     let id = node.element.typed_id as u16;
 
@@ -101,7 +93,7 @@ fn unpack_node(
         let idx = mesh.element.typed_id as usize;
         if !meshes.contains_key(&idx) {
             let label = node.element.name.to_string();
-            meshes.insert(idx, unpack_mesh(vgpu, mesh, mesh_vault, label, hash, id as usize));
+            meshes.insert(idx, unpack_mesh(vgpu, mesh, mesh_vault, label, hash, id as usize, joints));
         }
         idx
     });
@@ -110,7 +102,7 @@ fn unpack_node(
     let children = node
         .children
         .iter()
-        .map(|child| unpack_node(vgpu, meshes, node_id_map, mesh_vault, child, hash))
+        .map(|child| unpack_node(vgpu, meshes, node_id_map, mesh_vault, child, hash, joints))
         .collect();
 
     // save node ID to node ID tracking map
@@ -128,8 +120,16 @@ fn unpack_mesh(
     label: String,
     hash: u64,
     parent_id: usize,
+    joints: &[(u16, Mat4)]
 ) -> SkeletalSubMesh {
-    let skin = mesh.skin_deformers.iter().next();
+    let skin = mesh.skin_deformers
+        .iter()
+        .next()
+        .map(|deformer| (deformer, MeshSkin::new(deformer, joints)));
+
+    // skinned vertices are stored in the space the joints were bound in
+    let to_bind = skin.as_ref().map_or(Mat4::IDENTITY, |(_, skin)| skin.to_bind);
+    let normal_to_bind = to_bind.inverse().transpose();
 
     let local_hash = hash + parent_id as u64;
     let handle = 
@@ -149,17 +149,25 @@ fn unpack_mesh(
                     let normal = if mesh.vertex_normal.exists { mesh.vertex_normal[pi] } else { ufbx::Vec3::default() };
                     let uv = if mesh.vertex_uv.exists { mesh.vertex_uv[pi] } else { ufbx::Vec2::default() };
 
-                    let (joints, weights) = skin
-                        .map(|skin| vertex_skin(skin, mesh.vertex_indices[pi] as usize))
+                    let (joints, weights) = skin.as_ref()
+                        .map(|(deformer, skin)| vertex_skin(deformer, &skin.joints, mesh.vertex_indices[pi] as usize))
                         .unwrap_or(([parent_id as u32, 0, 0, 0], [0.0, 0.0, 0.0, 0.0]));
+
+                    // move the vertex into bind space
+                    let position = Vec3::new(position.x as f32, position.y as f32, position.z as f32);
+                    let normal = Vec3::new(normal.x as f32, normal.y as f32, normal.z as f32);
+                    let position = to_bind.transform_point3(position);
+                    let normal = normal_to_bind
+                        .transform_vector3(normal)
+                        .normalize_or_zero();
 
                     indices.push(vertices.len() as u32);
                     vertices.push(SkeletalMeshVertex {
-                        position: Vec3::new(position.x as f32, position.y as f32, position.z as f32).into(),
+                        position: position.into(),
                         // FBX authors V with 0 at the bottom (Maya/OpenGL convention); this engine's
                         // shader samples with V=0 at the top (glTF convention, same as the PNG's row order).
                         uvs: Vec2::new(uv.x as f32, 1.0 - uv.y as f32).into(),
-                        normal: Vec3::new(normal.x as f32, normal.y as f32, normal.z as f32).into(),
+                        normal: normal.into(),
                         weights: Vec4::from_array(weights).into(),
                         joints: UVec4::from_array(joints).into(),
                     });
@@ -179,14 +187,71 @@ fn unpack_mesh(
     }
 }
 
+/// Lists every bone that skins a mesh in the scene, once each, with its inverse bind matrix.
+/// FBX gives each mesh its own skin, but a `SkeletalMesh` has one that all its meshes share.
+fn skin_joints(scene: &ufbx::Scene) -> Vec<(u16, Mat4)> {
+    let mut joints = Vec::<(u16, Mat4)>::new();
+    let clusters = scene.skin_deformers
+        .iter()
+        .flat_map(|deformer| deformer.clusters.iter());
+
+    for cluster in clusters {
+        let Some(bone) = cluster.bone_node.as_ref() else { continue };
+        let id = bone.element.typed_id as u16;
+        if joints.iter().all(|(joint, _)| *joint != id) {
+            joints.push((id, matrix_to_mat4(&cluster.bind_to_world).inverse()));
+        }
+    }
+    joints
+}
+
+/// How one mesh's skin maps onto the joints from `skin_joints`.
+///
+/// Fields:
+/// * to_bind: Moves the mesh's vertices into the space the joints were bound in
+/// * joints: The joint each of the skin's clusters uses, `None` if the cluster has no bone
+struct MeshSkin {
+    to_bind: Mat4,
+    joints: Vec<Option<u32>>
+}
+
+impl MeshSkin {
+    /// Matches the clusters of `deformer` to `joints`.
+    fn new(deformer: &ufbx::SkinDeformer, joints: &[(u16, Mat4)]) -> Self {
+        // find the joint of each cluster's bone
+        let cluster_joints = deformer.clusters
+            .iter()
+            .map(|cluster| {
+                let id = cluster.bone_node.as_ref()?.element.typed_id as u16;
+                joints.iter()
+                    .position(|(joint, _)| *joint == id)
+                    .map(|joint| joint as u32)
+            })
+            .collect::<Vec<_>>();
+
+        // every cluster places the mesh in the same spot, so any with a bone will do
+        let to_bind = deformer.clusters
+            .iter()
+            .zip(&cluster_joints)
+            .find_map(|(cluster, joint)| {
+                let (_, inverse_bind) = joints[(*joint)? as usize];
+                Some(inverse_bind.inverse() * matrix_to_mat4(&cluster.geometry_to_bone))
+            })
+            .unwrap_or(Mat4::IDENTITY);
+
+        Self { to_bind, joints: cluster_joints }
+    }
+}
+
 /// Picks the 4 heaviest skin weights for a vertex (our vertex format is capped at 4)
-/// and renormalizes them, returning (cluster indices, weights).
-fn vertex_skin(skin: &ufbx::SkinDeformer, control_point: usize) -> ([u32; 4], [f32; 4]) {
+/// and renormalizes them, returning (joint indices, weights). `joints` is the joint of each
+/// of the skin's clusters; weights of clusters without one are ignored.
+fn vertex_skin(skin: &ufbx::SkinDeformer, joints: &[Option<u32>], control_point: usize) -> ([u32; 4], [f32; 4]) {
     let sv = skin.vertices[control_point];
     let mut pairs = (0..sv.num_weights as usize)
-        .map(|i| {
+        .filter_map(|i| {
             let w = skin.weights[sv.weight_begin as usize + i];
-            (w.cluster_index, w.weight as f32)
+            Some((joints[w.cluster_index as usize]?, w.weight as f32))
         })
         .collect::<Vec<_>>();
     pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
@@ -195,8 +260,8 @@ fn vertex_skin(skin: &ufbx::SkinDeformer, control_point: usize) -> ([u32; 4], [f
     let sum: f32 = pairs.iter().map(|(_, w)| w).sum();
     let mut joints = [0u32; 4];
     let mut weights = [0f32; 4];
-    for (i, (cluster, w)) in pairs.into_iter().enumerate() {
-        joints[i] = cluster;
+    for (i, (joint, w)) in pairs.into_iter().enumerate() {
+        joints[i] = joint;
         weights[i] = if sum > 0.0 { w / sum } else { 0.0 };
     }
     (joints, weights)
@@ -277,92 +342,52 @@ fn load_texture(source_file: Option<&PathBuf>, texture: Option<&ufbx::Texture>, 
     None
 }
 
-fn unpack_animation(scene: &ufbx::Scene, stack: &ufbx::AnimStack) -> (String, PreProcessAnimation) {
-    let mut channels: AHashMap<String, PreProcessChannel> = AHashMap::new();
+/// Loads an animation as keyframes of each node's transform, sampled by ufbx so they match the file.
+fn unpack_animation(scene: &ufbx::Scene, stack: &ufbx::AnimStack) -> anyhow::Result<(String, PreProcessAnimation)> {
+    let name = stack.element.name.to_string();
 
-    for layer in stack.layers.iter() {
-        for prop in layer.anim_props.iter() {
-            let id = prop.element.name.to_string();
-            if id.is_empty() {
-                continue;
-            }
+    // ufbx turns the curves into plain transforms, applying rotation orders, pivots and layers
+    let baked = ufbx::bake_anim(scene, &stack.anim, ufbx::BakeOpts::default())
+        .map_err(|err| anyhow::anyhow!("Failed to read the animation {name:?}: {}", err.description))?;
 
-            let times = collect_times(&prop.anim_value.curves);
-            if times.is_empty() {
-                continue;
-            }
-            let rel_times = times.iter().map(|t| (t - stack.time_begin) as f32).collect::<Vec<_>>();
-
-            let channel = channels.entry(id).or_insert_with(|| PreProcessChannel {
-                positions: None,
-                rotations: None,
-                scale: None,
-            });
-
-            match prop.prop_name.as_ref() {
-                "Lcl Translation" => {
-                    channel.positions = Some((Interpolation::Linear, rel_times, sample_vec3(&prop.anim_value, &times)));
-                }
-                "Lcl Scaling" => {
-                    channel.scale = Some((Interpolation::Linear, rel_times, sample_vec3(&prop.anim_value, &times)));
-                }
-                "Lcl Rotation" => {
-                    let order = scene.find_node(&prop.element.name).map(|n| n.rotation_order).unwrap_or_default();
-                    channel.rotations = Some((Interpolation::Linear, rel_times, sample_euler(&prop.anim_value, &times, order)));
-                }
-                _ => {}
-            }
-        }
-    }
+    // load the keyframes of each animated node, with times relative to the start of the animation
+    let time = |time: f64| (time - stack.time_begin) as f32;
+    let vectors = |keys: &[ufbx::BakedVec3]| {
+        let times = keys.iter()
+            .map(|key| time(key.time))
+            .collect();
+        let values = keys.iter()
+            .map(|key| Vec3::new(key.value.x as f32, key.value.y as f32, key.value.z as f32))
+            .collect();
+        (Interpolation::Linear, times, values)
+    };
+    let rotations = |keys: &[ufbx::BakedQuat]| {
+        let times = keys.iter()
+            .map(|key| time(key.time))
+            .collect();
+        let values = keys.iter()
+            .map(|key| Quat::from_xyzw(key.value.x as f32, key.value.y as f32, key.value.z as f32, key.value.w as f32))
+            .collect();
+        (Interpolation::Linear, times, values)
+    };
+    let channels = baked.nodes
+        .iter()
+        .map(|node| (scene.nodes[node.typed_id as usize].element.name.to_string(), node))
+        .filter(|(id, _)| !id.is_empty())
+        .map(|(id, node)| {
+            let channel = PreProcessChannel {
+                positions: Some(vectors(&node.translation_keys)),
+                rotations: Some(rotations(&node.rotation_keys)),
+                scale: Some(vectors(&node.scale_keys))
+            };
+            (id, channel)
+        })
+        .collect::<AHashMap<_, _>>();
 
     let length = (stack.time_end - stack.time_begin).max(0.0) as f32;
-    println!("Loaded fbx animation {:?}", stack.element.name.as_ref());
+    println!("Loaded fbx animation {name:?}");
 
-    (
-        stack.element.name.to_string(),
-        PreProcessAnimation { name: Some(stack.element.name.to_string()), channels, length },
-    )
-}
-
-/// Union of every keyframe time across an anim value's up-to-3 curves, sorted and deduped.
-fn collect_times(curves: &[Option<ufbx::Ref<ufbx::AnimCurve>>; 3]) -> Vec<f64> {
-    let mut times = curves
-        .iter()
-        .flatten()
-        .flat_map(|c| c.keyframes.iter().map(|k| k.time))
-        .collect::<Vec<_>>();
-    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    times.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
-    times
-}
-
-fn sample_vec3(av: &ufbx::AnimValue, times: &[f64]) -> Vec<Vec3> {
-    times
-        .iter()
-        .map(|&t| {
-            let x = av.curves[0].as_ref().map(|c| c.evaluate(t, av.default_value.x)).unwrap_or(av.default_value.x);
-            let y = av.curves[1].as_ref().map(|c| c.evaluate(t, av.default_value.y)).unwrap_or(av.default_value.y);
-            let z = av.curves[2].as_ref().map(|c| c.evaluate(t, av.default_value.z)).unwrap_or(av.default_value.z);
-            Vec3::new(x as f32, y as f32, z as f32)
-        })
-        .collect()
-}
-
-fn sample_euler(av: &ufbx::AnimValue, times: &[f64], order: ufbx::RotationOrder) -> Vec<Quat> {
-    let euler_order = match order {
-        ufbx::RotationOrder::Xyz => EulerRot::XYZ,
-        ufbx::RotationOrder::Xzy => EulerRot::XZY,
-        ufbx::RotationOrder::Yzx => EulerRot::YZX,
-        ufbx::RotationOrder::Yxz => EulerRot::YXZ,
-        ufbx::RotationOrder::Zxy => EulerRot::ZXY,
-        ufbx::RotationOrder::Zyx => EulerRot::ZYX,
-        ufbx::RotationOrder::Spheric => EulerRot::XYZ,
-    };
-
-    sample_vec3(av, times)
-        .into_iter()
-        .map(|euler| Quat::from_euler(euler_order, euler.x.to_radians(), euler.y.to_radians(), euler.z.to_radians()))
-        .collect()
+    Ok((name.clone(), PreProcessAnimation { name: Some(name), channels, length }))
 }
 
 fn matrix_to_mat4(m: &ufbx::Matrix) -> Mat4 {
@@ -395,6 +420,98 @@ pub fn load_opts<'a>() -> ufbx::LoadOpts<'a> {
 mod tests {
     use super::*;
 
+    /// Writes one skin cluster of an ASCII FBX, for a bone and mesh moved up by `bone_y` and `mesh_y`.
+    fn cluster(id: u32, bone_y: f32, mesh_y: f32) -> String {
+        let matrix = |y: f32| format!("*16 {{ a: 1,0,0,0,0,1,0,0,0,0,1,0,0,{y},0,1 }}");
+        format!(
+            r#"Deformer: {id}, "SubDeformer::", "Cluster" {{
+                Indexes: *3 {{ a: 0,1,2 }}
+                Weights: *3 {{ a: 1,1,1 }}
+                Transform: {}
+                TransformLink: {}
+            }}
+            "#,
+            matrix(mesh_y - bone_y), matrix(bone_y)
+        )
+    }
+
+    /// Makes a scene of two skinned triangles. `Body` is at the origin and uses the bone `Hips`;
+    /// `Head` is 3 up and uses `Neck` (2 up), then `Hips` (1 up).
+    fn two_skins() -> ufbx::SceneRoot {
+        let mut objects = String::new();
+        let mut links = String::new();
+
+        // add the bones and meshes
+        for (id, name, kind, y) in [(1, "Hips", "LimbNode", 1), (2, "Neck", "LimbNode", 2), (3, "Body", "Mesh", 0), (4, "Head", "Mesh", 3)] {
+            objects += &format!(
+                r#"Model: {id}, "Model::{name}", "{kind}" {{
+                    Properties70: {{ P: "Lcl Translation", "Lcl Translation", "", "A",0,{y},0 }}
+                }}
+                "#
+            );
+            links += &format!("C: \"OO\",{id},0\n");
+        }
+        for (geometry, skin, model) in [(13, 23, 3), (14, 24, 4)] {
+            objects += &format!(
+                r#"Geometry: {geometry}, "Geometry::", "Mesh" {{
+                    Vertices: *9 {{ a: 0,0,0,1,0,0,0,1,0 }}
+                    PolygonVertexIndex: *3 {{ a: 0,1,-3 }}
+                }}
+                Deformer: {skin}, "Deformer::", "Skin" {{ }}
+                "#
+            );
+            links += &format!("C: \"OO\",{geometry},{model}\nC: \"OO\",{skin},{geometry}\n");
+        }
+
+        // add each skin's clusters
+        for (id, skin, bone, bone_y, mesh_y) in [(31, 23, 1, 1.0, 0.0), (32, 24, 2, 2.0, 3.0), (33, 24, 1, 1.0, 3.0)] {
+            objects += &cluster(id, bone_y, mesh_y);
+            links += &format!("C: \"OO\",{id},{skin}\nC: \"OO\",{bone},{id}\n");
+        }
+
+        let file = format!("; FBX 7.4.0 project file\nFBXHeaderExtension: {{ FBXVersion: 7400 }}\nObjects: {{ {objects} }}\nConnections: {{ {links} }}\n");
+        ufbx::load_memory(file.as_bytes(), ufbx::LoadOpts::default())
+            .unwrap_or_else(|err| panic!("{}", err.description))
+    }
+
+    #[test]
+    fn meshes_with_their_own_skins_share_joints() {
+        let scene = two_skins();
+        let joints = skin_joints(&scene);
+        assert_eq!(scene.skin_deformers.len(), 2);
+        assert_eq!(joints.len(), 2);
+
+        // the shared joints must place each mesh exactly where its own skin does
+        for deformer in scene.skin_deformers.iter() {
+            let skin = MeshSkin::new(deformer, &joints);
+            for (cluster, joint) in deformer.clusters.iter().zip(&skin.joints) {
+                let (bone, inverse_bind) = joints[joint.unwrap() as usize];
+                assert_eq!(bone as u32, cluster.bone_node.as_ref().unwrap().element.typed_id);
+                assert!((inverse_bind * skin.to_bind).abs_diff_eq(matrix_to_mat4(&cluster.geometry_to_bone), 1e-5));
+            }
+        }
+    }
+
+    #[test]
+    fn vertex_weights_use_the_shared_joints() {
+        let scene = two_skins();
+        let joints = skin_joints(&scene);
+        let head = scene.skin_deformers
+            .iter()
+            .find(|deformer| deformer.clusters.len() == 2)
+            .unwrap();
+        let skin = MeshSkin::new(head, &joints);
+
+        // the head lists its bones in a different order from the shared joints
+        assert_eq!(skin.joints, [Some(1), Some(0)]);
+        let (mut used, weights) = vertex_skin(head, &skin.joints, 0);
+        used[..2].sort();
+        assert_eq!((used, weights), ([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]));
+
+        // weights of clusters without a joint are ignored
+        assert_eq!(vertex_skin(head, &[None, Some(0)], 0), ([0; 4], [1.0, 0.0, 0.0, 0.0]));
+    }
+
     #[test]
     fn vertex_skin_caps_at_four_and_normalizes() {
         let weights = [
@@ -415,5 +532,61 @@ mod tests {
         assert_eq!(pairs[0].0, 1); // heaviest weight kept first
         assert!(!pairs.iter().any(|(c, _)| *c == 3)); // lightest weight dropped
         assert!((sum - 0.95).abs() < 1e-6);
+    }
+
+    #[test]
+    fn animated_rotations_match_ufbx() {
+        // a bone with a pre-rotation, turning around every axis over a second
+        let curve = |id: u32, degrees: f32| format!(
+            r#"AnimationCurve: {id}, "AnimCurve::", "" {{
+                KeyTime: *2 {{ a: 0,46186158000 }}
+                KeyValueFloat: *2 {{ a: 0,{degrees} }}
+                KeyAttrFlags: *1 {{ a: 260 }}
+                KeyAttrDataFloat: *4 {{ a: 0,0,0,0 }}
+                KeyAttrRefCount: *1 {{ a: 2 }}
+            }}
+            "#
+        );
+        let file = format!(
+            r#"; FBX 7.4.0 project file
+            FBXHeaderExtension: {{ FBXVersion: 7400 }}
+            Objects: {{
+                Model: 1, "Model::Bone", "LimbNode" {{
+                    Properties70: {{
+                        P: "RotationActive", "bool", "", "",1
+                        P: "PreRotation", "Vector3D", "Vector", "",0,0,90
+                    }}
+                }}
+                AnimationStack: 2, "AnimStack::Turn", "" {{
+                    Properties70: {{ P: "LocalStop", "KTime", "Time", "",46186158000 }}
+                }}
+                AnimationLayer: 3, "AnimLayer::Base", "" {{ }}
+                AnimationCurveNode: 4, "AnimCurveNode::R", "" {{ }}
+                {} {} {}
+            }}
+            Connections: {{
+                C: "OO",1,0
+                C: "OO",3,2
+                C: "OO",4,3
+                C: "OP",4,1, "Lcl Rotation"
+                C: "OP",5,4, "d|X"
+                C: "OP",6,4, "d|Y"
+                C: "OP",7,4, "d|Z"
+            }}
+            "#,
+            curve(5, 30.0), curve(6, 50.0), curve(7, 70.0)
+        );
+        let scene = ufbx::load_memory(file.as_bytes(), load_opts())
+            .unwrap_or_else(|err| panic!("{}", err.description));
+        let stack = &scene.anim_stacks[0];
+
+        let (_, animation) = unpack_animation(&scene, stack).unwrap();
+        let (_, times, rotations) = animation.channels["Bone"].rotations.as_ref().unwrap();
+        assert!(times.len() >= 2);
+        for (time, rotation) in times.iter().zip(rotations) {
+            let expected = ufbx::evaluate_transform(&stack.anim, scene.find_node("Bone").unwrap(), *time as f64).rotation;
+            let expected = Quat::from_xyzw(expected.x as f32, expected.y as f32, expected.z as f32, expected.w as f32);
+            assert!(rotation.dot(expected).abs() > 0.9999, "at {time}: {rotation}, not {expected}");
+        }
     }
 }

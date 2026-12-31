@@ -24,7 +24,7 @@ fn startup_triangle(
     );
 
     // load mesh and material
-    let loaded = meshes.load(&world, AssetContent::File("./gearbox/assets/skeletal_gltf/Barbarian.glb".into()), SkeletalMeshLoadType::GLTF);
+    let loaded = meshes.load(&world, AssetContent::File("./gearbox/assets/Barbarian.glb".into()), SkeletalMeshLoadType::GLTF);
     let (model, material, animations) = match loaded {
         Ok(loaded) => loaded,
         Err(err) => return log::error!("Failed to load Barbarian.glb: {err:#}"),

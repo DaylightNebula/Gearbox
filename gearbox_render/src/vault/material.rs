@@ -6,7 +6,7 @@ use derive_more::{Deref, DerefMut};
 use magician_vgpu::{PipelineBuilder, SinglePass, VirtualGpu};
 use mutual::{CowData, DashMap, RefCowData};
 
-use gearbox_asset::{Asset, AssetVault, Handle, LazyAssetVault};
+use gearbox_asset::{Asset, AssetVault, Handle, HandleKey, LazyAssetVault};
 use crate::{Camera, Material};
 
 #[derive(Resource, Deref, DerefMut, Default)]
@@ -20,7 +20,8 @@ impl std::fmt::Debug for MaterialVault {
 
 #[derive(Default)]
 pub struct MaterialVaultInner {
-    storage: DashMap<u64, CowData<Box<dyn Material>>>
+    /// Each entry has the key of the handle that owns it.
+    storage: DashMap<u64, (HandleKey, CowData<Box<dyn Material>>)>
 }
 
 impl Asset for Box<dyn Material> {
@@ -29,7 +30,8 @@ impl Asset for Box<dyn Material> {
 
     fn unload_threshold() -> usize { 1 }
     fn unload(tracker: &Self::HandleTracker) {
-        tracker.1.storage.remove(&tracker.0);
+        let key = HandleKey::of(tracker);
+        tracker.1.storage.remove_if(&tracker.0, |_, entry| entry.0 == key);
     }
 }
 
@@ -39,9 +41,9 @@ impl AssetVault for MaterialVault {
     type LookupResult = RefCowData<Box<dyn Material>>;
 
     fn get(&self, handle: &Self::Lookup) -> Option<Self::LookupResult> {
-        let Some(cow) = self.storage.get(&handle.inner().0) else { return None };
-        if cow.is_null() { return None }
-        return Some(cow.get_ref());
+        let Some(entry) = self.storage.get(&handle.inner().0) else { return None };
+        if entry.1.is_null() { return None }
+        return Some(entry.1.get_ref());
     }
 }
 
@@ -51,17 +53,17 @@ impl LazyAssetVault for MaterialVault {
 
     fn allocate(&self, alloc: Self::AllocTy) -> anyhow::Result<Self::Lookup> {
         let handle = Handle::new((alloc, Arc::clone(&self.0), CowData::new(TypeId::of::<Self::Store>())));
-        self.storage.insert(alloc, CowData::null());
+        self.storage.insert(alloc, (HandleKey::of(handle.inner()), CowData::null()));
         return Ok(handle);
     }
 
     fn store(&self, _world: &World, handle: Self::Lookup, store: Self::Store) {
-        if let Some(cow) = self.storage.get(&handle.inner().0) {
+        if let Some(entry) = self.storage.get(&handle.inner().0) {
             handle.inner().2.set(store.id());
-            cow.set(store);
+            entry.1.set(store);
         } else {
             handle.inner().2.set(store.id());
-            self.storage.insert(handle.inner().0, CowData::new(store));
+            self.storage.insert(handle.inner().0, (HandleKey::of(handle.inner()), CowData::new(store)));
         }
     }
 }
@@ -94,5 +96,26 @@ impl Material for Handle<Box<dyn Material>> {
             .and_then(|material| material.get(self))
             else { bail!("Failed to get material, either vault is missing or not loaded") };
         material.prep_render_entity(vgpu, pass, world, camera, entity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gearbox_core::glam::Vec4;
+
+    use crate::BasicMaterial;
+    use super::*;
+
+    #[test]
+    fn dropping_an_old_handle_keeps_a_newer_material() {
+        let (world, vault) = (World::default(), MaterialVault::default());
+        let old = vault.allocate(1).unwrap();
+        let new = vault.allocate(1).unwrap();
+        vault.store(&world, new.clone(), Box::new(BasicMaterial::new(Vec4::ONE)));
+
+        drop(old);
+        assert!(vault.get(&new).is_some());
+        drop(new);
+        assert!(vault.storage.is_empty());
     }
 }
